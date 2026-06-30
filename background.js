@@ -93,65 +93,94 @@ async function synthesizeSpeech(request) {
   const { engine, text, speakerId, speedScale, coeiroinkSpeakerUuid, coeiroinkStyleId } = request;
 
   if (engine === 'coeiroink') {
-    const COEIROINK_URL = 'http://localhost:50032';
-
-    // COEIROINK v2 の一発合成 API (POST /v1/synthesis)
-    const synthUrl = `${COEIROINK_URL}/v1/synthesis`;
+    const urls = ['http://localhost:50032', 'http://127.0.0.1:50032'];
     let synthRes;
-    try {
-      synthRes = await fetch(synthUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: text,
-          speakerUuid: coeiroinkSpeakerUuid,
-          styleId: coeiroinkStyleId,
-          speedScale: speedScale,
-          volumeScale: 1.0,
-          pitchScale: 0.0,
-          intonationScale: 1.0,
-          prePhonemeLength: 0.1,
-          postPhonemeLength: 0.2,
-          outputSamplingRate: 24000
-        })
-      });
-    } catch (fetchErr) {
-      throw new Error(`COEIROINK connection failed: ${fetchErr.message}`);
+    let lastError = null;
+
+    for (const baseUrl of urls) {
+      try {
+        const synthUrl = `${baseUrl}/v1/synthesis`;
+        synthRes = await fetch(synthUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: text,
+            speakerUuid: coeiroinkSpeakerUuid,
+            styleId: coeiroinkStyleId,
+            speedScale: speedScale,
+            volumeScale: 1.0,
+            pitchScale: 0.0,
+            intonationScale: 1.0,
+            prePhonemeLength: 0.1,
+            postPhonemeLength: 0.2,
+            outputSamplingRate: 24000
+          })
+        });
+        if (synthRes.ok) {
+          lastError = null;
+          break;
+        } else {
+          let errorDetail = '';
+          try {
+            const errJson = await synthRes.json();
+            errorDetail = ` - ${JSON.stringify(errJson.detail || errJson)}`;
+          } catch (e) {
+            try {
+              errorDetail = ` - ${await synthRes.text()}`;
+            } catch (e2) {}
+          }
+          lastError = new Error(`COEIROINK synthesis failed (${synthRes.status})${errorDetail}`);
+        }
+      } catch (fetchErr) {
+        lastError = fetchErr;
+      }
     }
 
-    if (!synthRes.ok) {
-      let errorDetail = '';
-      try {
-        const errJson = await synthRes.json();
-        errorDetail = ` - ${JSON.stringify(errJson.detail || errJson)}`;
-      } catch (jsonErr) {
-        try {
-          errorDetail = ` - ${await synthRes.text()}`;
-        } catch (textErr) {}
-      }
-      throw new Error(`COEIROINK synthesis failed (${synthRes.status})${errorDetail}`);
+    if (lastError) {
+      throw new Error(`COEIROINK connection failed: ${lastError.message}`);
     }
 
     const arrayBuffer = await synthRes.arrayBuffer();
     return bufferToBase64(arrayBuffer);
   } else {
     // VOICEVOX の処理
-    const queryUrl = `${VOICEVOX_URL}/audio_query?text=${encodeURIComponent(text)}&speaker=${speakerId}`;
-    const queryRes = await fetch(queryUrl, { method: 'POST' });
-    if (!queryRes.ok) throw new Error(`audio_query failed (${queryRes.status})`);
-    const queryJson = await queryRes.json();
+    const urls = ['http://localhost:50021', 'http://127.0.0.1:50021'];
+    let synthRes;
+    let lastError = null;
 
-    queryJson.speedScale = speedScale;
+    for (const baseUrl of urls) {
+      try {
+        const queryUrl = `${baseUrl}/audio_query?text=${encodeURIComponent(text)}&speaker=${speakerId}`;
+        const queryRes = await fetch(queryUrl, { method: 'POST' });
+        if (!queryRes.ok) {
+          lastError = new Error(`audio_query failed (${queryRes.status})`);
+          continue;
+        }
+        const queryJson = await queryRes.json();
+        queryJson.speedScale = speedScale;
 
-    const synthUrl = `${VOICEVOX_URL}/synthesis?speaker=${speakerId}`;
-    const synthRes = await fetch(synthUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(queryJson)
-    });
-    if (!synthRes.ok) throw new Error(`synthesis failed (${synthRes.status})`);
+        const synthUrl = `${baseUrl}/synthesis?speaker=${speakerId}`;
+        synthRes = await fetch(synthUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(queryJson)
+        });
+        if (synthRes.ok) {
+          lastError = null;
+          break;
+        } else {
+          lastError = new Error(`synthesis failed (${synthRes.status})`);
+        }
+      } catch (fetchErr) {
+        lastError = fetchErr;
+      }
+    }
+
+    if (lastError) {
+      throw new Error(`VOICEVOX connection failed: ${lastError.message}`);
+    }
+
     const arrayBuffer = await synthRes.arrayBuffer();
-
     return bufferToBase64(arrayBuffer);
   }
 }
