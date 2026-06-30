@@ -782,6 +782,10 @@ function createControlPanel() {
 
 // 10. メイン初期化起動
 setTimeout(() => {
+  // 本文要素（.main_text）が存在しないページ（図書カードページや作家リスト等）では起動しない
+  if (!document.querySelector('.main_text')) {
+    return;
+  }
   initializeSentences();
   createControlPanel();
 }, 500); // ページのDOM生成完了を待つために500msのディレイ
