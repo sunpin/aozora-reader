@@ -104,11 +104,25 @@ function initializeSentences() {
   log(`文分割完了: 全${sentences.length}行（選択範囲）を登録しました。`);
 }
 
-// 3. ルビや注記のクレンジング処理
+// 3. ルビや注記のクレンジング処理 (漢字の代わりにふりがな rt を優先して読み上げる)
 function getCleanText(span) {
   const clone = span.cloneNode(true);
-  // ふりがな（rt）や括弧（rp）を削除
-  clone.querySelectorAll('rt, rp').forEach(el => el.remove());
+  
+  // rubyタグをすべて抽出し、そのふりがな(rt)テキストのみに置き換える
+  clone.querySelectorAll('ruby').forEach(ruby => {
+    const rtElements = ruby.querySelectorAll('rt');
+    if (rtElements.length > 0) {
+      // 複数のrtタグがある場合（文字ごとのルビなど）もすべて結合
+      const furigana = Array.from(rtElements)
+        .map(rt => rt.innerText.trim())
+        .join('');
+      
+      // rubyタグ要素そのものを、ふりがなのテキストノードに差し替える
+      const textNode = document.createTextNode(furigana);
+      ruby.parentNode.replaceChild(textNode, ruby);
+    }
+  });
+
   return clone.innerText.trim()
     .replace(/\s+/g, '') // 空白スペースの削除
     .replace(/［＃[^］]+］/g, ''); // 青空文庫特有の注記文字（［＃「…」は縦中横］など）を削除
