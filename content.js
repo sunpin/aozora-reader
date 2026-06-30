@@ -293,10 +293,10 @@ function requestVoicevoxBase64(text) {
   });
 }
 
-// 5. 5つ先読み（プリフェッチ）キャッシュ制御
+// 5. 2つ先読み（プリフェッチ）キャッシュ制御
 function updatePrefetch() {
   if (!isPlaying) return;
-  const prefetchLimit = 5;
+  const prefetchLimit = 2;
 
   // 範囲外のキャッシュの削除
   for (const idx of audioCache.keys()) {
@@ -305,7 +305,7 @@ function updatePrefetch() {
     }
   }
 
-  // 5つ先まで先読みリクエストを並行して飛ばす
+  // 2つ先まで先読みリクエストを並行して飛ばす
   for (let i = 0; i <= prefetchLimit; i++) {
     const targetIdx = currentIndex + i;
     if (targetIdx >= sentences.length) break;
