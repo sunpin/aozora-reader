@@ -288,6 +288,7 @@ function requestVoicevoxBase64(text) {
           return;
         }
         if (!response || !response.success) {
+          log(`音声合成失敗詳細: ${response ? response.error : '無効な応答'}`, 'error');
           resolve(null);
           return;
         }

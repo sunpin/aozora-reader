@@ -97,25 +97,42 @@ async function synthesizeSpeech(request) {
 
     // COEIROINK v2 の一発合成 API (POST /v1/synthesis)
     const synthUrl = `${COEIROINK_URL}/v1/synthesis`;
-    const synthRes = await fetch(synthUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: text,
-        speakerUuid: coeiroinkSpeakerUuid,
-        styleId: coeiroinkStyleId,
-        speedScale: speedScale,
-        volumeScale: 1.0,
-        pitchScale: 0.0,
-        intonationScale: 1.0,
-        prePhonemeLength: 0.1,
-        postPhonemeLength: 0.2,
-        outputSamplingRate: 24000
-      })
-    });
-    if (!synthRes.ok) throw new Error(`COEIROINK synthesis failed (${synthRes.status})`);
-    const arrayBuffer = await synthRes.arrayBuffer();
+    let synthRes;
+    try {
+      synthRes = await fetch(synthUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: text,
+          speakerUuid: coeiroinkSpeakerUuid,
+          styleId: coeiroinkStyleId,
+          speedScale: speedScale,
+          volumeScale: 1.0,
+          pitchScale: 0.0,
+          intonationScale: 1.0,
+          prePhonemeLength: 0.1,
+          postPhonemeLength: 0.2,
+          outputSamplingRate: 24000
+        })
+      });
+    } catch (fetchErr) {
+      throw new Error(`COEIROINK connection failed: ${fetchErr.message}`);
+    }
 
+    if (!synthRes.ok) {
+      let errorDetail = '';
+      try {
+        const errJson = await synthRes.json();
+        errorDetail = ` - ${JSON.stringify(errJson.detail || errJson)}`;
+      } catch (jsonErr) {
+        try {
+          errorDetail = ` - ${await synthRes.text()}`;
+        } catch (textErr) {}
+      }
+      throw new Error(`COEIROINK synthesis failed (${synthRes.status})${errorDetail}`);
+    }
+
+    const arrayBuffer = await synthRes.arrayBuffer();
     return bufferToBase64(arrayBuffer);
   } else {
     // VOICEVOX の処理
