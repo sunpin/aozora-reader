@@ -4,6 +4,8 @@ let SPEAKER_ID = parseInt(localStorage.getItem('aozora_speaker_id') || '3', 10);
 let COEIROINK_SPEAKER_UUID = localStorage.getItem('aozora_coeiroink_speaker_uuid') || '3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd';
 let COEIROINK_STYLE_ID = parseInt(localStorage.getItem('aozora_coeiroink_style_id') || '0', 10);
 let SPEED_SCALE = parseFloat(localStorage.getItem('aozora_speed_scale') || '1.1', 10);
+let VOICEVOX_ADDR = localStorage.getItem('aozora_voicevox_addr') || 'http://localhost:50021';
+let COEIROINK_ADDR = localStorage.getItem('aozora_coeiroink_addr') || 'http://localhost:50032';
 const GAP_TIME = 100; // 文の継ぎ目のラグを最小限に抑える (100ms)
 let sentences = [];
 let currentIndex = 0;
@@ -302,7 +304,9 @@ function requestVoicevoxBase64(text) {
         speakerId: SPEAKER_ID,
         speedScale: SPEED_SCALE,
         coeiroinkSpeakerUuid: COEIROINK_SPEAKER_UUID,
-        coeiroinkStyleId: COEIROINK_STYLE_ID
+        coeiroinkStyleId: COEIROINK_STYLE_ID,
+        voicevoxAddr: VOICEVOX_ADDR,
+        coeiroinkAddr: COEIROINK_ADDR
       }, (response) => {
         if (chrome.runtime.lastError) {
           resolve(null);
@@ -563,6 +567,16 @@ function createControlPanel() {
         </select>
       </div>
 
+      <!-- カスタムアドレス設定 -->
+      <div style="margin-bottom:10px;">
+        <div style="margin-bottom:2px;">VOICEVOX アドレス:</div>
+        <input type="text" id="aozora-vv-addr" value="${VOICEVOX_ADDR}" style="width:100%; height:20px; background:#333; color:#fff; border:1px solid #555; border-radius:4px; padding:2px; font-size:10px; box-sizing:border-box;">
+      </div>
+      <div style="margin-bottom:10px;">
+        <div style="margin-bottom:2px;">COEIROINK アドレス:</div>
+        <input type="text" id="aozora-coeiroink-addr" value="${COEIROINK_ADDR}" style="width:100%; height:20px; background:#333; color:#fff; border:1px solid #555; border-radius:4px; padding:2px; font-size:10px; box-sizing:border-box;">
+      </div>
+
       <!-- 再生速度設定 -->
       <div style="margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
@@ -646,7 +660,12 @@ function createControlPanel() {
           resolve({ success: false, error: 'Context invalidated' });
           return;
         }
-        chrome.runtime.sendMessage({ action: 'get_speakers', engine: ENGINE }, resolve);
+        chrome.runtime.sendMessage({
+          action: 'get_speakers',
+          engine: ENGINE,
+          voicevoxAddr: VOICEVOX_ADDR,
+          coeiroinkAddr: COEIROINK_ADDR
+        }, resolve);
       });
 
       if (!response || !response.success || !response.speakers) {
@@ -779,6 +798,31 @@ function createControlPanel() {
       localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
     }
     
+    if (isPlaying) {
+      jumpToSentence(currentIndex);
+    } else {
+      audioCache.clear();
+    }
+  };
+
+  const vvAddrInput = document.getElementById('aozora-vv-addr');
+  const coeiroinkAddrInput = document.getElementById('aozora-coeiroink-addr');
+
+  vvAddrInput.onchange = (e) => {
+    VOICEVOX_ADDR = e.target.value.trim();
+    localStorage.setItem('aozora_voicevox_addr', VOICEVOX_ADDR);
+    updateSpeakerSelect();
+    if (isPlaying) {
+      jumpToSentence(currentIndex);
+    } else {
+      audioCache.clear();
+    }
+  };
+
+  coeiroinkAddrInput.onchange = (e) => {
+    COEIROINK_ADDR = e.target.value.trim();
+    localStorage.setItem('aozora_coeiroink_addr', COEIROINK_ADDR);
+    updateSpeakerSelect();
     if (isPlaying) {
       jumpToSentence(currentIndex);
     } else {
