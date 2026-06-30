@@ -35,8 +35,8 @@ const audioCache = new Map(); // index -> Promise<base64>
       background-color: rgba(76, 175, 80, 0.2) !important;
     }
     
-    /* BRタグの視覚化スタイル (改行位置の可視化マゼンタライン) */
-    .main_text br {
+    /* 本物のブロックディバイダー要素による改行線の描画 (重なり・めり込みバグ防止) */
+    .aozora-divider {
       display: block !important;
       clear: both !important;
       background: rgb(255, 0, 255) !important;
@@ -100,11 +100,15 @@ function wrapDirectChildrenWithSpan(container) {
     } 
     else if (node.nodeType === Node.ELEMENT_NODE) {
       if (node.tagName === 'BR') {
-        // BRタグの場合は、これまでのスパンを確定してマウントし、BR自身も追加
+        // BRタグの場合は、これまでのスパンを確定してマウント
         if (currentSpan.childNodes.length > 0) {
           container.appendChild(currentSpan);
         }
-        container.appendChild(node.cloneNode(true));
+        // 本物のブロックディバイダー要素を作成して挿入 (BR自体は差し替え)
+        const divider = document.createElement('div');
+        divider.className = 'aozora-divider';
+        container.appendChild(divider);
+
         currentSpan = document.createElement('span');
         currentSpan.className = 'aozora_reader';
       }
@@ -150,8 +154,18 @@ function wrapDirectChildrenWithSpan(container) {
   }
 }
 
-// 既存の aozora_reader スパンをすべてアンラップして元のクリーンなDOM状態に戻す関数 (多重処理・ネスト防止)
+// 既存の aozora_reader スパンおよび divider をすべてアンラップして元のクリーンなDOM状態に戻す関数 (多重処理・ネスト防止)
 function unwrapAozoraSpans() {
+  // まず、追加した div.aozora-divider を元の br タグに復元する
+  const dividers = document.querySelectorAll('.aozora-divider');
+  dividers.forEach(div => {
+    const parent = div.parentNode;
+    if (parent) {
+      const br = document.createElement('br');
+      parent.replaceChild(br, div);
+    }
+  });
+
   const spans = document.querySelectorAll('.aozora_reader');
   spans.forEach(span => {
     const parent = span.parentNode;
