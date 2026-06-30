@@ -616,22 +616,77 @@ function createControlPanel() {
   const engineSelect = document.getElementById('aozora-engine-select');
   const speakerSelect = document.getElementById('aozora-speaker-select');
 
-  const updateSpeakerSelect = () => {
-    if (ENGINE === 'coeiroink') {
-      speakerSelect.innerHTML = coeiroinkOptions;
-      speakerSelect.value = `${COEIROINK_SPEAKER_UUID}:${COEIROINK_STYLE_ID}`;
-      if (!speakerSelect.value) {
-        speakerSelect.selectedIndex = 0;
-        const [uuid, style] = speakerSelect.value.split(':');
-        COEIROINK_SPEAKER_UUID = uuid;
-        COEIROINK_STYLE_ID = parseInt(style, 10);
+  const updateSpeakerSelect = async () => {
+    speakerSelect.innerHTML = '<option value="">読み込み中...</option>';
+    
+    try {
+      const response = await new Promise((resolve) => {
+        if (!chrome.runtime || !chrome.runtime.id) {
+          resolve({ success: false, error: 'Context invalidated' });
+          return;
+        }
+        chrome.runtime.sendMessage({ action: 'get_speakers', engine: ENGINE }, resolve);
+      });
+
+      if (!response || !response.success || !response.speakers) {
+        throw new Error(response ? response.error : 'No speakers returned');
       }
-    } else {
-      speakerSelect.innerHTML = voicevoxOptions;
-      speakerSelect.value = SPEAKER_ID;
-      if (!speakerSelect.value) {
-        speakerSelect.selectedIndex = 0;
-        SPEAKER_ID = parseInt(speakerSelect.value, 10);
+
+      let html = '';
+      if (ENGINE === 'coeiroink') {
+        response.speakers.forEach(sp => {
+          html += `<optgroup label="${sp.speakerName}">`;
+          sp.styles.forEach(style => {
+            html += `<option value="${sp.speakerUuid}:${style.styleId}">${sp.speakerName}（${style.styleName}）</option>`;
+          });
+          html += `</optgroup>`;
+        });
+        speakerSelect.innerHTML = html;
+        
+        speakerSelect.value = `${COEIROINK_SPEAKER_UUID}:${COEIROINK_STYLE_ID}`;
+        if (!speakerSelect.value && speakerSelect.options.length > 0) {
+          speakerSelect.selectedIndex = 0;
+          const [uuid, style] = speakerSelect.value.split(':');
+          COEIROINK_SPEAKER_UUID = uuid;
+          COEIROINK_STYLE_ID = parseInt(style, 10);
+          localStorage.setItem('aozora_coeiroink_speaker_uuid', COEIROINK_SPEAKER_UUID);
+          localStorage.setItem('aozora_coeiroink_style_id', COEIROINK_STYLE_ID);
+        }
+      } else {
+        response.speakers.forEach(sp => {
+          html += `<optgroup label="${sp.name}">`;
+          sp.styles.forEach(style => {
+            html += `<option value="${style.id}">${sp.name}（${style.name}）</option>`;
+          });
+          html += `</optgroup>`;
+        });
+        speakerSelect.innerHTML = html;
+
+        speakerSelect.value = SPEAKER_ID;
+        if (!speakerSelect.value && speakerSelect.options.length > 0) {
+          speakerSelect.selectedIndex = 0;
+          SPEAKER_ID = parseInt(speakerSelect.value, 10);
+          localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
+        }
+      }
+    } catch (err) {
+      log(`話者リストの動的取得に失敗したためフォールバックを使用します: ${err.message}`, 'warning');
+      if (ENGINE === 'coeiroink') {
+        speakerSelect.innerHTML = coeiroinkOptions;
+        speakerSelect.value = `${COEIROINK_SPEAKER_UUID}:${COEIROINK_STYLE_ID}`;
+        if (!speakerSelect.value && speakerSelect.options.length > 0) {
+          speakerSelect.selectedIndex = 0;
+          const [uuid, style] = speakerSelect.value.split(':');
+          COEIROINK_SPEAKER_UUID = uuid;
+          COEIROINK_STYLE_ID = parseInt(style, 10);
+        }
+      } else {
+        speakerSelect.innerHTML = voicevoxOptions;
+        speakerSelect.value = SPEAKER_ID;
+        if (!speakerSelect.value && speakerSelect.options.length > 0) {
+          speakerSelect.selectedIndex = 0;
+          SPEAKER_ID = parseInt(speakerSelect.value, 10);
+        }
       }
     }
   };

@@ -59,6 +59,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       });
     return true;
   }
+
+  // 話者リストの取得リクエスト
+  if (request.action === 'get_speakers') {
+    getSpeakers(request.engine)
+      .then(speakers => {
+        sendResponse({ success: true, speakers: speakers });
+      })
+      .catch(err => {
+        sendResponse({ success: false, error: err.message });
+      });
+    return true;
+  }
 });
 
 const VOICEVOX_URL = 'http://localhost:50021';
@@ -193,4 +205,36 @@ function bufferToBase64(buffer) {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary);
+}
+
+async function getSpeakers(engine) {
+  if (engine === 'coeiroink') {
+    const urls = ['http://localhost:50032', 'http://127.0.0.1:50032'];
+    let lastError = null;
+    for (const baseUrl of urls) {
+      try {
+        const res = await fetch(`${baseUrl}/v1/speakers`);
+        if (res.ok) {
+          return await res.json();
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw new Error(`COEIROINK get_speakers failed: ${lastError ? lastError.message : 'Unknown error'}`);
+  } else {
+    const urls = ['http://localhost:50021', 'http://127.0.0.1:50021'];
+    let lastError = null;
+    for (const baseUrl of urls) {
+      try {
+        const res = await fetch(`${baseUrl}/speakers`);
+        if (res.ok) {
+          return await res.json();
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw new Error(`VOICEVOX get_speakers failed: ${lastError ? lastError.message : 'Unknown error'}`);
+  }
 }
