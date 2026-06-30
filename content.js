@@ -38,6 +38,7 @@ const audioCache = new Map(); // index -> Promise<base64>
     /* BRタグの視覚化スタイル (改行位置の可視化マゼンタライン) */
     .main_text br {
       display: block !important;
+      clear: both !important;
       background: rgb(255, 0, 255) !important;
       width: 1000000px !important;
       max-width: 100% !important;
