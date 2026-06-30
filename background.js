@@ -95,27 +95,23 @@ async function synthesizeSpeech(request) {
   if (engine === 'coeiroink') {
     const COEIROINK_URL = 'http://localhost:50032';
 
-    // 1. predict_audio_query の取得 (POST)
-    const queryUrl = `${COEIROINK_URL}/v1/predict_audio_query`;
-    const queryRes = await fetch(queryUrl, {
+    // COEIROINK v2 の一発合成 API (POST /v1/synthesis)
+    const synthUrl = `${COEIROINK_URL}/v1/synthesis`;
+    const synthRes = await fetch(synthUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text: text,
         speakerUuid: coeiroinkSpeakerUuid,
         styleId: coeiroinkStyleId,
-        speedScale: speedScale
+        speedScale: speedScale,
+        volumeScale: 1.0,
+        pitchScale: 0.0,
+        intonationScale: 1.0,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.2,
+        outputSamplingRate: 24000
       })
-    });
-    if (!queryRes.ok) throw new Error(`COEIROINK predict_audio_query failed (${queryRes.status})`);
-    const queryJson = await queryRes.json();
-
-    // 2. synthesis の実行 (POST)
-    const synthUrl = `${COEIROINK_URL}/v1/synthesis?speakerUuid=${coeiroinkSpeakerUuid}&styleId=${coeiroinkStyleId}`;
-    const synthRes = await fetch(synthUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(queryJson)
     });
     if (!synthRes.ok) throw new Error(`COEIROINK synthesis failed (${synthRes.status})`);
     const arrayBuffer = await synthRes.arrayBuffer();
