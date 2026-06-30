@@ -31,8 +31,8 @@ function wrapDirectChildrenWithSpan(container) {
   childNodes.forEach(node => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent;
-      // 句点・感嘆符・疑問符で分割する正規表現 (区切り文字自体も含む)
-      const regex = /([^。！？\n]*[。！？\n]+|[^。！？\n]+)/g;
+      // 句点・感嘆符・疑問符で分割する正規表現 (区切り文字自体も含む、改行コード\nは無視)
+      const regex = /([^。！？]*[。！？]+|[^。！？]+)/g;
       let match;
       let hasMatch = false;
 
@@ -43,7 +43,7 @@ function wrapDirectChildrenWithSpan(container) {
         currentSpan.appendChild(textNode);
 
         // 分割パーツの末尾が句点などの文末記号である場合、ここでスパンを区切る
-        if (/[。！？\n]$/.test(part)) {
+        if (/[。！？]$/.test(part)) {
           if (currentSpan.childNodes.length > 0) {
             container.appendChild(currentSpan);
           }
@@ -87,7 +87,7 @@ function wrapDirectChildrenWithSpan(container) {
         
         // インライン要素の内部テキストに句点等の文末記号が含まれている場合は、そこで区切る
         const cleanText = node.innerText || '';
-        if (/[。！？\n]/.test(cleanText)) {
+        if (/[。！？]/.test(cleanText)) {
           if (currentSpan.childNodes.length > 0) {
             container.appendChild(currentSpan);
           }
@@ -325,7 +325,6 @@ function highlightSentence(index) {
   // すべてのハイライトとしおり表示をリセット
   sentences.forEach(span => {
     span.style.backgroundColor = '';
-    span.style.fontWeight = 'normal';
     span.style.borderBottom = ''; // 復元用しおり表示のクリア
   });
 
@@ -333,7 +332,6 @@ function highlightSentence(index) {
   if (currentSpan) {
     // 読み上げ箇所をイエローハイライト
     currentSpan.style.backgroundColor = 'rgba(255, 235, 59, 0.45)';
-    currentSpan.style.fontWeight = 'bold';
 
     // しおり位置の永続化
     localStorage.setItem('aozora_bookmark_' + location.pathname, index);
