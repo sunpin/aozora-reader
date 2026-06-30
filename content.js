@@ -18,7 +18,7 @@ const audioCache = new Map(); // index -> Promise<base64>
       display: inline !important;
       line-height: inherit !important; /* 親要素の美しい行間を完全に維持 */
       vertical-align: baseline !important;
-      transition: background-color 0.2s ease, border-bottom 0.2s ease;
+      transition: background-color 0.2s ease;
       border-radius: 3px;
       cursor: pointer;
       -webkit-box-decoration-break: clone;
@@ -30,9 +30,9 @@ const audioCache = new Map(); // index -> Promise<base64>
       background-color: rgba(255, 235, 59, 0.45) !important;
     }
     
-    /* しおり位置の表示 */
+    /* しおり位置の表示 (ボーダー重なり・ズレ防止のため、薄いグリーン背景に変更) */
     .aozora_reader.aozora-bookmark {
-      border-bottom: 2px dotted #388e3c !important;
+      background-color: rgba(76, 175, 80, 0.2) !important;
     }
   `;
   document.head.appendChild(style);
@@ -368,8 +368,8 @@ function isElementInViewport(el) {
 
 // 7. 現在再生中のハイライトとスクロール
 function highlightSentence(index) {
-  // すべてのハイライトとしおり表示をリセット
-  sentences.forEach(span => {
+  // ページ上のすべてのハイライト・しおり表示をクラス名検索で根こそぎクリア (消し残し・残像防止)
+  document.querySelectorAll('.aozora-highlight, .aozora-bookmark').forEach(span => {
     span.classList.remove('aozora-highlight', 'aozora-bookmark');
   });
 
@@ -425,7 +425,7 @@ function stopPlayback() {
   }
 
   // ハイライト消去
-  sentences.forEach(span => {
+  document.querySelectorAll('.aozora-highlight, .aozora-bookmark').forEach(span => {
     span.classList.remove('aozora-highlight', 'aozora-bookmark');
   });
 }
