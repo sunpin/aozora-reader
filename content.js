@@ -13,54 +13,55 @@ function log(msg, type = 'info') {
   console.log(`[AozoraReader][${time}][${type}] ${msg}`);
 }
 
-// 1. ブロック構造を崩さず、末端のインライン要素のみをBR区切りで <span class="aozora_reader"> で囲う再帰処理
-function wrapInlineNodesWithSpan(parent) {
-  // すでに子要素に aozora_reader がある場合はスキップ
-  if (parent.querySelector && parent.querySelector('.aozora_reader')) return;
+// 1. 各コンテナ直下のBRタグのみで区切り、<span class="aozora_reader">で包む処理 (ruby内のBR等は無視)
+function wrapDirectChildrenWithSpan(container) {
+  // すでにコンテナ直下に aozora_reader がある場合はスキップ
+  if (container.querySelector && container.querySelector(':scope > .aozora_reader')) return;
 
-  const childNodes = Array.from(parent.childNodes);
+  const childNodes = Array.from(container.childNodes);
   if (childNodes.length === 0) return;
 
-  // 子要素にブロック要素（p, div, blockquoteなど）が含まれるかチェック
+  // ブロックレベルの要素（DIV, P, BLOCKQUOTEなど）が直下にあるかチェック
   const hasBlockChild = childNodes.some(node => 
     node.nodeType === Node.ELEMENT_NODE && 
     ['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName)
   );
 
   if (hasBlockChild) {
-    // ブロック要素がある場合は、その子要素に対して再帰的に処理を潜り込ませる
+    // ブロック子要素がある場合は、そのコンテナに潜ってそれぞれ個別に直下BRで包む
     childNodes.forEach(node => {
       if (node.nodeType === Node.ELEMENT_NODE) {
-        wrapInlineNodesWithSpan(node);
+        wrapDirectChildrenWithSpan(node);
       }
     });
     return;
   }
 
-  // 子要素がインライン要素・テキストのみの場合、BRタグ区切りで span で包む
-  parent.innerHTML = ''; // 中身を一度クリア
+  // ブロック子要素がない場合、このコンテナの直下にあるインライン・テキスト要素をBR区切りでspanにまとめる
+  container.innerHTML = ''; // 中身を一度クリア
 
   let currentSpan = document.createElement('span');
   currentSpan.className = 'aozora_reader';
 
   childNodes.forEach(node => {
     if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
-      // BRが出現したら、ここまでの span を確定してマウントし、BR自身もそのままマウント
+      // コンテナ直下のBRが出現したら、これまでのspanを確定してマウントし、BR自身も追加
       if (currentSpan.childNodes.length > 0) {
-        parent.appendChild(currentSpan);
+        container.appendChild(currentSpan);
       }
-      parent.appendChild(node.cloneNode(true));
+      container.appendChild(node.cloneNode(true));
       currentSpan = document.createElement('span');
       currentSpan.className = 'aozora_reader';
     } else {
-      // テキストノードや、ルビなどのインラインタグは span 内に追加
+      // テキストノードや、ルビタグなど、BR以外の全要素は丸ごとクローンしてspanに突っ込む
+      // これにより、rubyタグの内部にBRがあったとしても、無視してrubyごと囲われます
       currentSpan.appendChild(node.cloneNode(true));
     }
   });
 
   // 最後に残ったバッファがあればマウント
   if (currentSpan.childNodes.length > 0) {
-    parent.appendChild(currentSpan);
+    container.appendChild(currentSpan);
   }
 }
 
@@ -72,10 +73,10 @@ function initializeSentences() {
     return;
   }
 
-  log('本文の再構成（BR区切りでの文分割）を開始します...');
+  log('本文の再構成（コンテナ直下BR区切り）を開始します...');
   
-  // main_text内のインライン構造をすべてBR区切りで再構成
-  wrapInlineNodesWithSpan(mainText);
+  // main_text内のインライン構造を直下BR基準で再構成
+  wrapDirectChildrenWithSpan(mainText);
 
   // 再構成された aozora_reader を配列として収集しインデックスを付与
   sentences = Array.from(document.querySelectorAll('.aozora_reader'));
