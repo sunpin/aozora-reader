@@ -6,6 +6,7 @@ let sentences = [];
 let currentIndex = 0;
 let isPlaying = false;
 let isSpeaking = false;
+let isJumping = false;
 const audioCache = new Map(); // index -> Promise<base64>
 
 function log(msg, type = 'info') {
@@ -132,10 +133,9 @@ function initializeSentences() {
     span.style.cursor = 'pointer';
     span.title = 'ここから朗読する';
     
-    span.onclick = () => {
-      if (isPlaying) stopPlayback();
-      currentIndex = index;
-      startPlayback();
+    span.onclick = (e) => {
+      e.stopPropagation();
+      jumpToSentence(index);
     };
   });
 
@@ -235,6 +235,7 @@ async function playLoop() {
   }
 
   isSpeaking = true;
+  isJumping = false; // ループ開始時にリセット
 
   // 読んでいる一文をハイライト & スクロール
   highlightSentence(currentIndex);
@@ -252,7 +253,8 @@ async function playLoop() {
 
   const base64Wav = await promise;
 
-  if (base64Wav && isPlaying) {
+  // 音声合成取得中にジャンプされた場合は再生をスキップ
+  if (base64Wav && isPlaying && !isJumping) {
     try {
       const response = await new Promise((resolve) => {
         if (!chrome.runtime || !chrome.runtime.id) {
@@ -277,7 +279,12 @@ async function playLoop() {
   isSpeaking = false;
 
   if (isPlaying) {
-    currentIndex++;
+    if (isJumping) {
+      // ジャンプされた場合はインデックスを加算せず、フラグを倒して次のループへ
+      isJumping = false;
+    } else {
+      currentIndex++;
+    }
     playLoop();
   }
 }
@@ -354,6 +361,32 @@ function stopPlayback() {
     span.style.backgroundColor = '';
     span.style.fontWeight = 'normal';
   });
+}
+
+// 指定位置へジャンプして朗読を開始・再開する関数 (競合・多重ループ対策)
+function jumpToSentence(index) {
+  log(`ジャンプ要求: インデックス ${index}`);
+  
+  // ジャンプ用のフラグ設定とインデックス更新
+  isJumping = true;
+  currentIndex = index;
+
+  // キャッシュのクリア (ジャンプ先から作り直すため)
+  audioCache.clear();
+
+  // 現在再生中のものがあれば停止要求 (これによって現在の playLoop の await 待ちが解除される)
+  if (chrome.runtime && chrome.runtime.id) {
+    try {
+      chrome.runtime.sendMessage({ action: 'stop_offscreen' });
+    } catch (e) {
+      // 握りつぶし
+    }
+  }
+
+  // 再生停止中であれば、新しく再生ループを起動する
+  if (!isPlaying) {
+    startPlayback();
+  }
 }
 
 // 9. UIパネルの作成とマウント
