@@ -97,16 +97,20 @@ function wrapDirectChildrenWithSpan(container) {
         currentSpan = document.createElement('span');
         currentSpan.className = 'aozora_reader';
       }
-      else if (['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName)) {
-        // ブロック要素が出現した場合、まず現在処理中のインラインスパンを確定マウント
+      else if (
+        ['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName) || 
+        (node.tagName !== 'RUBY' && node.querySelector && node.querySelector('br'))
+      ) {
+        // ブロック要素、または内部にBRタグを含んでいるインライン要素(span等)が出現した場合
+        // まず現在処理中のインラインスパンを確定マウント
         if (currentSpan.childNodes.length > 0) {
           container.appendChild(currentSpan);
         }
         
-        // ブロック要素自体の「中身」に対して再帰的に同じ処理を適用
+        // その要素自体の「中身」に対して再帰的に同じ処理を適用 (インライン要素内部のBRをフラット化するため)
         const clonedBlock = node.cloneNode(true);
         wrapDirectChildrenWithSpan(clonedBlock);
-        container.appendChild(clonedBlock); // 処理済みブロックをマウント
+        container.appendChild(clonedBlock); // 処理済みブロック/要素をマウント
         
         // 次のテキスト用のスパンを新しく開始
         currentSpan = document.createElement('span');
