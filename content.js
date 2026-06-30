@@ -13,7 +13,7 @@ function log(msg, type = 'info') {
   console.log(`[AozoraReader][${time}][${type}] ${msg}`);
 }
 
-// 1. 各コンテナ直下のBRタグのみで区切り、<span class="aozora_reader">で包む処理 (ruby内のBR等は無視)
+// 1. 各コンテナ直下のBRタグおよび句点（。！？）で区切り、<span class="aozora_reader">で包む処理 (ruby内のBRや句点は無視)
 function wrapDirectChildrenWithSpan(container) {
   // すでにコンテナ直下に aozora_reader がある場合はスキップ (無限ループ防止)
   if (container.querySelector && container.querySelector(':scope > .aozora_reader')) return;
@@ -28,7 +28,34 @@ function wrapDirectChildrenWithSpan(container) {
   currentSpan.className = 'aozora_reader';
 
   childNodes.forEach(node => {
-    if (node.nodeType === Node.ELEMENT_NODE) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent;
+      // 句点・感嘆符・疑問符で分割する正規表現 (区切り文字自体も含む)
+      const regex = /([^。！？\n]*[。！？\n]+|[^。！？\n]+)/g;
+      let match;
+      let hasMatch = false;
+
+      while ((match = regex.exec(text)) !== null) {
+        hasMatch = true;
+        const part = match[0];
+        const textNode = document.createTextNode(part);
+        currentSpan.appendChild(textNode);
+
+        // 分割パーツの末尾が句点などの文末記号である場合、ここでスパンを区切る
+        if (/[。！？\n]$/.test(part)) {
+          if (currentSpan.childNodes.length > 0) {
+            container.appendChild(currentSpan);
+          }
+          currentSpan = document.createElement('span');
+          currentSpan.className = 'aozora_reader';
+        }
+      }
+      
+      if (!hasMatch && text.length > 0) {
+        currentSpan.appendChild(document.createTextNode(text));
+      }
+    } 
+    else if (node.nodeType === Node.ELEMENT_NODE) {
       if (node.tagName === 'BR') {
         // BRタグの場合は、これまでのスパンを確定してマウントし、BR自身も追加
         if (currentSpan.childNodes.length > 0) {
@@ -56,10 +83,17 @@ function wrapDirectChildrenWithSpan(container) {
       else {
         // rubyやstrongなどのインライン要素は、現在のスパンに追加
         currentSpan.appendChild(node.cloneNode(true));
+        
+        // インライン要素の内部テキストに句点等の文末記号が含まれている場合は、そこで区切る
+        const cleanText = node.innerText || '';
+        if (/[。！？\n]/.test(cleanText)) {
+          if (currentSpan.childNodes.length > 0) {
+            container.appendChild(currentSpan);
+          }
+          currentSpan = document.createElement('span');
+          currentSpan.className = 'aozora_reader';
+        }
       }
-    } else {
-      // テキストノードは現在のスパンに追加
-      currentSpan.appendChild(node.cloneNode(true));
     }
   });
 
