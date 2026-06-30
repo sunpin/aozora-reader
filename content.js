@@ -15,51 +15,55 @@ function log(msg, type = 'info') {
 
 // 1. 各コンテナ直下のBRタグのみで区切り、<span class="aozora_reader">で包む処理 (ruby内のBR等は無視)
 function wrapDirectChildrenWithSpan(container) {
-  // すでにコンテナ直下に aozora_reader がある場合はスキップ
+  // すでにコンテナ直下に aozora_reader がある場合はスキップ (無限ループ防止)
   if (container.querySelector && container.querySelector(':scope > .aozora_reader')) return;
 
   const childNodes = Array.from(container.childNodes);
   if (childNodes.length === 0) return;
 
-  // ブロックレベルの要素（DIV, P, BLOCKQUOTEなど）が直下にあるかチェック
-  const hasBlockChild = childNodes.some(node => 
-    node.nodeType === Node.ELEMENT_NODE && 
-    ['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName)
-  );
-
-  if (hasBlockChild) {
-    // ブロック子要素がある場合は、そのコンテナに潜ってそれぞれ個別に直下BRで包む
-    childNodes.forEach(node => {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        wrapDirectChildrenWithSpan(node);
-      }
-    });
-    return;
-  }
-
-  // ブロック子要素がない場合、このコンテナの直下にあるインライン・テキスト要素をBR区切りでspanにまとめる
-  container.innerHTML = ''; // 中身を一度クリア
+  // コンテナの中身を一度クリアし、再構成する
+  container.innerHTML = '';
 
   let currentSpan = document.createElement('span');
   currentSpan.className = 'aozora_reader';
 
   childNodes.forEach(node => {
-    if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
-      // コンテナ直下のBRが出現したら、これまでのspanを確定してマウントし、BR自身も追加
-      if (currentSpan.childNodes.length > 0) {
-        container.appendChild(currentSpan);
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.tagName === 'BR') {
+        // BRタグの場合は、これまでのスパンを確定してマウントし、BR自身も追加
+        if (currentSpan.childNodes.length > 0) {
+          container.appendChild(currentSpan);
+        }
+        container.appendChild(node.cloneNode(true));
+        currentSpan = document.createElement('span');
+        currentSpan.className = 'aozora_reader';
       }
-      container.appendChild(node.cloneNode(true));
-      currentSpan = document.createElement('span');
-      currentSpan.className = 'aozora_reader';
+      else if (['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName)) {
+        // ブロック要素が出現した場合、まず現在処理中のインラインスパンを確定マウント
+        if (currentSpan.childNodes.length > 0) {
+          container.appendChild(currentSpan);
+        }
+        
+        // ブロック要素自体の「中身」に対して再帰的に同じ処理を適用
+        const clonedBlock = node.cloneNode(true);
+        wrapDirectChildrenWithSpan(clonedBlock);
+        container.appendChild(clonedBlock); // 処理済みブロックをマウント
+        
+        // 次のテキスト用のスパンを新しく開始
+        currentSpan = document.createElement('span');
+        currentSpan.className = 'aozora_reader';
+      }
+      else {
+        // rubyやstrongなどのインライン要素は、現在のスパンに追加
+        currentSpan.appendChild(node.cloneNode(true));
+      }
     } else {
-      // テキストノードや、ルビタグなど、BR以外の全要素は丸ごとクローンしてspanに突っ込む
-      // これにより、rubyタグの内部にBRがあったとしても、無視してrubyごと囲われます
+      // テキストノードは現在のスパンに追加
       currentSpan.appendChild(node.cloneNode(true));
     }
   });
 
-  // 最後に残ったバッファがあればマウント
+  // 最後に残ったバッファがあれば確定マウント
   if (currentSpan.childNodes.length > 0) {
     container.appendChild(currentSpan);
   }
