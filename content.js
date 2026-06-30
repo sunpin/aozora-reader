@@ -34,6 +34,16 @@ const audioCache = new Map(); // index -> Promise<base64>
     .aozora_reader.aozora-bookmark {
       background-color: rgba(76, 175, 80, 0.2) !important;
     }
+    
+    /* BRタグの視覚化スタイル (改行位置の可視化マゼンタライン) */
+    .main_text br {
+      display: block !important;
+      background: rgb(255, 0, 255) !important;
+      width: 1000000px !important;
+      max-width: 100% !important;
+      height: 5px !important;
+      margin: 8px 0 !important;
+    }
   `;
   document.head.appendChild(style);
 })();
