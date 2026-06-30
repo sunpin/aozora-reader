@@ -9,6 +9,35 @@ let isSpeaking = false;
 let isJumping = false;
 const audioCache = new Map(); // index -> Promise<base64>
 
+// 動的CSSスタイルの挿入 (スパンによる行間・改行崩れを完全に防止する)
+(function injectStyles() {
+  const style = document.createElement('style');
+  style.id = 'aozora-reader-styles';
+  style.textContent = `
+    .aozora_reader {
+      display: inline !important;
+      line-height: inherit !important; /* 親要素の美しい行間を完全に維持 */
+      vertical-align: baseline !important;
+      transition: background-color 0.2s ease, border-bottom 0.2s ease;
+      border-radius: 3px;
+      cursor: pointer;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone; /* 複数行にわたる背景塗りの崩れ防止 */
+    }
+    
+    /* 再生中のハイライト */
+    .aozora_reader.aozora-highlight {
+      background-color: rgba(255, 235, 59, 0.45) !important;
+    }
+    
+    /* しおり位置の表示 */
+    .aozora_reader.aozora-bookmark {
+      border-bottom: 2px dotted #388e3c !important;
+    }
+  `;
+  document.head.appendChild(style);
+})();
+
 function log(msg, type = 'info') {
   const time = new Date().toLocaleTimeString();
   console.log(`[AozoraReader][${time}][${type}] ${msg}`);
@@ -148,9 +177,6 @@ function initializeSentences() {
 
   sentences.forEach((span, index) => {
     span.setAttribute('data-sentence-index', index);
-    span.style.transition = 'background-color 0.3s ease';
-    span.style.borderRadius = '3px';
-    span.style.cursor = 'pointer';
     span.title = 'ここから朗読する';
     
     span.onclick = (e) => {
@@ -167,11 +193,11 @@ function initializeSentences() {
       currentIndex = parsedIndex;
       log(`しおりから再生位置を復元しました: インデックス ${currentIndex}`);
       
-      // 復元箇所に点線の下線を引いて明示し、自動スクロール
+      // 復元箇所にブックマーク用クラスを付与し、自動スクロール
       setTimeout(() => {
         const targetSpan = sentences[currentIndex];
         if (targetSpan) {
-          targetSpan.style.borderBottom = '2px dotted #388e3c';
+          targetSpan.classList.add('aozora-bookmark');
           if (!isElementInViewport(targetSpan)) {
             targetSpan.scrollIntoView({ block: 'center', behavior: 'smooth' });
           }
@@ -344,14 +370,13 @@ function isElementInViewport(el) {
 function highlightSentence(index) {
   // すべてのハイライトとしおり表示をリセット
   sentences.forEach(span => {
-    span.style.backgroundColor = '';
-    span.style.borderBottom = ''; // 復元用しおり表示のクリア
+    span.classList.remove('aozora-highlight', 'aozora-bookmark');
   });
 
   const currentSpan = sentences[index];
   if (currentSpan) {
-    // 読み上げ箇所をイエローハイライト
-    currentSpan.style.backgroundColor = 'rgba(255, 235, 59, 0.45)';
+    // 読み上げ箇所をハイライト
+    currentSpan.classList.add('aozora-highlight');
 
     // しおり位置の永続化
     localStorage.setItem('aozora_bookmark_' + location.pathname, index);
@@ -401,8 +426,7 @@ function stopPlayback() {
 
   // ハイライト消去
   sentences.forEach(span => {
-    span.style.backgroundColor = '';
-    span.style.fontWeight = 'normal';
+    span.classList.remove('aozora-highlight', 'aozora-bookmark');
   });
 }
 
