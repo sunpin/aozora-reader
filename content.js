@@ -139,6 +139,27 @@ function initializeSentences() {
     };
   });
 
+  // しおり（前回読んだ位置）の復元
+  const savedIndex = localStorage.getItem('aozora_bookmark_' + location.pathname);
+  if (savedIndex !== null) {
+    const parsedIndex = parseInt(savedIndex, 10);
+    if (parsedIndex >= 0 && parsedIndex < sentences.length) {
+      currentIndex = parsedIndex;
+      log(`しおりから再生位置を復元しました: インデックス ${currentIndex}`);
+      
+      // 復元箇所に点線の下線を引いて明示し、自動スクロール
+      setTimeout(() => {
+        const targetSpan = sentences[currentIndex];
+        if (targetSpan) {
+          targetSpan.style.borderBottom = '2px dotted #388e3c';
+          if (!isElementInViewport(targetSpan)) {
+            targetSpan.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+        }
+      }, 300);
+    }
+  }
+
   log(`文分割完了: 全${sentences.length}行（選択範囲）を登録しました。`);
 }
 
@@ -301,10 +322,11 @@ function isElementInViewport(el) {
 
 // 7. 現在再生中のハイライトとスクロール
 function highlightSentence(index) {
-  // すべてのハイライトをリセット
+  // すべてのハイライトとしおり表示をリセット
   sentences.forEach(span => {
     span.style.backgroundColor = '';
     span.style.fontWeight = 'normal';
+    span.style.borderBottom = ''; // 復元用しおり表示のクリア
   });
 
   const currentSpan = sentences[index];
@@ -312,6 +334,9 @@ function highlightSentence(index) {
     // 読み上げ箇所をイエローハイライト
     currentSpan.style.backgroundColor = 'rgba(255, 235, 59, 0.45)';
     currentSpan.style.fontWeight = 'bold';
+
+    // しおり位置の永続化
+    localStorage.setItem('aozora_bookmark_' + location.pathname, index);
 
     // 画面外に隠れている場合のみ、中央にスムーズスクロールさせる
     if (!isElementInViewport(currentSpan)) {
@@ -490,6 +515,7 @@ function createControlPanel() {
   resetBtn.onclick = () => {
     stopPlayback();
     currentIndex = 0;
+    localStorage.removeItem('aozora_bookmark_' + location.pathname); // しおりを初期化
     startPlayback();
   };
 
