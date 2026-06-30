@@ -192,6 +192,27 @@ function initializeSentences() {
   // 以前の実行によるスパンがあれば一旦すべて解除してクリーンな元の状態に戻す
   unwrapAozoraSpans();
 
+  // タイトルと著者名が存在すれば、それらも朗読対象としてスパンでラッピングする
+  const titleEl = document.querySelector('h1.title');
+  if (titleEl && !titleEl.querySelector('.aozora_reader')) {
+    const wrapper = document.createElement('span');
+    wrapper.className = 'aozora_reader';
+    while (titleEl.firstChild) {
+      wrapper.appendChild(titleEl.firstChild);
+    }
+    titleEl.appendChild(wrapper);
+  }
+
+  const authorEl = document.querySelector('h2.author');
+  if (authorEl && !authorEl.querySelector('.aozora_reader')) {
+    const wrapper = document.createElement('span');
+    wrapper.className = 'aozora_reader';
+    while (authorEl.firstChild) {
+      wrapper.appendChild(authorEl.firstChild);
+    }
+    authorEl.appendChild(wrapper);
+  }
+
   log('本文の再構成（コンテナ直下BR区切り）を開始します...');
   
   // main_text内のインライン構造を直下BR基準で再構成
