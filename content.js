@@ -16,6 +16,8 @@ function log(msg, type = 'info') {
 
 // 1. 各コンテナ直下のBRタグおよび句点（。！？）で区切り、<span class="aozora_reader">で包む処理 (ruby内のBRや句点は無視)
 function wrapDirectChildrenWithSpan(container) {
+  // すでにスパン自体である場合は処理をスキップ (ネスト防止)
+  if (container.classList && container.classList.contains('aozora_reader')) return;
   // すでにコンテナ直下に aozora_reader がある場合はスキップ (無限ループ防止)
   if (container.querySelector && container.querySelector(':scope > .aozora_reader')) return;
 
@@ -104,6 +106,21 @@ function wrapDirectChildrenWithSpan(container) {
   }
 }
 
+// 既存の aozora_reader スパンをすべてアンラップして元のクリーンなDOM状態に戻す関数 (多重処理・ネスト防止)
+function unwrapAozoraSpans() {
+  const spans = document.querySelectorAll('.aozora_reader');
+  spans.forEach(span => {
+    const parent = span.parentNode;
+    if (parent) {
+      // span の中身（子ノード群）をすべて span の直前に挿入
+      while (span.firstChild) {
+        parent.insertBefore(span.firstChild, span);
+      }
+      span.remove(); // 空になった span 自体を削除
+    }
+  });
+}
+
 // 2. 本文全体の初期化処理
 function initializeSentences() {
   const mainText = document.querySelector('.main_text');
@@ -111,6 +128,9 @@ function initializeSentences() {
     log('メインテキスト領域が見つかりませんでした。', 'error');
     return;
   }
+
+  // 以前の実行によるスパンがあれば一旦すべて解除してクリーンな元の状態に戻す
+  unwrapAozoraSpans();
 
   log('本文の再構成（コンテナ直下BR区切り）を開始します...');
   
