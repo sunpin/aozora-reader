@@ -35,15 +35,14 @@ const audioCache = new Map(); // index -> Promise<base64>
       background-color: rgba(76, 175, 80, 0.2) !important;
     }
     
-    /* 本物のブロックディバイダー要素による改行線の描画 (重なり・めり込みバグ防止) */
+    /* 本物のブロックディバイダー要素による改行処理 (装飾なし・純粋な改行として機能) */
     .aozora-divider {
       display: block !important;
       clear: both !important;
-      background: rgb(255, 0, 255) !important;
-      width: 1000000px !important;
-      max-width: 100% !important;
-      height: 5px !important;
-      margin: 8px 0 !important;
+      height: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: none !important;
     }
   `;
   document.head.appendChild(style);
