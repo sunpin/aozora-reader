@@ -1,0 +1,421 @@
+// 状態管理変数
+let SPEAKER_ID = parseInt(localStorage.getItem('aozora_speaker_id') || '3', 10);
+let SPEED_SCALE = parseFloat(localStorage.getItem('aozora_speed_scale') || '1.1', 10);
+const GAP_TIME = 100; // 文の継ぎ目のラグを最小限に抑える (100ms)
+let sentences = [];
+let currentIndex = 0;
+let isPlaying = false;
+let isSpeaking = false;
+const audioCache = new Map(); // index -> Promise<base64>
+
+function log(msg, type = 'info') {
+  const time = new Date().toLocaleTimeString();
+  console.log(`[AozoraReader][${time}][${type}] ${msg}`);
+}
+
+// 1. 段落テキストを文末で分割し <span> タグで再構築するDOM処理 (ルビ等の子要素構造を維持)
+function splitParagraphIntoSentences(p) {
+  const childNodes = Array.from(p.childNodes);
+  p.innerHTML = ''; // 内容をクリアして再構築
+
+  let currentSpan = document.createElement('span');
+  currentSpan.className = 'aozora-sentence';
+
+  childNodes.forEach(node => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent;
+      // 句点・感嘆符・改行を基準に分割する正規表現
+      const regex = /([^。！？\n]*[。！？\n]+|[^。！？\n]+)/g;
+      let match;
+      
+      while ((match = regex.exec(text)) !== null) {
+        const part = match[0];
+        const textNode = document.createTextNode(part);
+        currentSpan.appendChild(textNode);
+
+        // 文末記号で終わるなら一文として区切る
+        if (/[。！？\n]$/.test(part)) {
+          p.appendChild(currentSpan);
+          currentSpan = document.createElement('span');
+          currentSpan.className = 'aozora-sentence';
+        }
+      }
+    } else {
+      // rubyタグなどの要素ノードはそのままクローンして追加
+      currentSpan.appendChild(node.cloneNode(true));
+      
+      // 要素の中に文末記号が含まれる場合は区切る
+      const cleanText = node.innerText || '';
+      if (/[。！？\n]/.test(cleanText)) {
+        p.appendChild(currentSpan);
+        currentSpan = document.createElement('span');
+        currentSpan.className = 'aozora-sentence';
+      }
+    }
+  });
+
+  // バッファに残っている要素があれば追加
+  if (currentSpan.childNodes.length > 0) {
+    p.appendChild(currentSpan);
+  }
+}
+
+// 2. 本文全体の初期化処理
+function initializeSentences() {
+  // 青空文庫 XHTML版のメインテキスト要素
+  const paragraphs = document.querySelectorAll('.main_text p');
+  if (paragraphs.length === 0) {
+    log('本文段落が見つかりませんでした。', 'error');
+    return;
+  }
+
+  log(`本文段落数: ${paragraphs.length}件。文分割処理を開始します...`);
+  paragraphs.forEach(p => splitParagraphIntoSentences(p));
+
+  // 分割された文のリストを収集
+  sentences = Array.from(document.querySelectorAll('.aozora-sentence'));
+  sentences.forEach((span, index) => {
+    span.setAttribute('data-sentence-index', index);
+    span.style.transition = 'background-color 0.3s ease';
+    span.style.borderRadius = '3px';
+    
+    // 文をクリックしたらその位置から朗読を開始できるようにする
+    span.style.cursor = 'pointer';
+    span.title = 'ここから朗読する';
+    span.onclick = () => {
+      if (isPlaying) stopPlayback();
+      currentIndex = index;
+      startPlayback();
+    };
+  });
+
+  log(`文分割完了: 全${sentences.length}文にインデックスを設定しました。`);
+}
+
+// 3. ルビや注記のクレンジング処理
+function getCleanText(span) {
+  const clone = span.cloneNode(true);
+  // ふりがな（rt）や括弧（rp）を削除
+  clone.querySelectorAll('rt, rp').forEach(el => el.remove());
+  return clone.innerText.trim()
+    .replace(/\s+/g, '') // 空白スペースの削除
+    .replace(/［＃[^］]+］/g, ''); // 青空文庫特有の注記文字（［＃「…」は縦中横］など）を削除
+}
+
+// 4. VOICEVOXへの非同期リクエスト
+function requestVoicevoxBase64(text) {
+  return new Promise((resolve) => {
+    if (!chrome.runtime || !chrome.runtime.id) {
+      log('コンテキストが無効になりました。', 'error');
+      resolve(null);
+      return;
+    }
+    
+    try {
+      chrome.runtime.sendMessage({
+        action: 'synthesize',
+        text: text,
+        speakerId: SPEAKER_ID,
+        speedScale: SPEED_SCALE
+      }, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        if (!response || !response.success) {
+          resolve(null);
+          return;
+        }
+        resolve(response.base64Wav);
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+// 5. 5つ先読み（プリフェッチ）キャッシュ制御
+function updatePrefetch() {
+  if (!isPlaying) return;
+  const prefetchLimit = 5;
+
+  // 範囲外のキャッシュの削除
+  for (const idx of audioCache.keys()) {
+    if (idx < currentIndex || idx > currentIndex + prefetchLimit) {
+      audioCache.delete(idx);
+    }
+  }
+
+  // 5つ先まで先読みリクエストを並行して飛ばす
+  for (let i = 0; i <= prefetchLimit; i++) {
+    const targetIdx = currentIndex + i;
+    if (targetIdx >= sentences.length) break;
+
+    if (!audioCache.has(targetIdx)) {
+      const text = getCleanText(sentences[targetIdx]);
+      if (text.length > 0) {
+        audioCache.set(targetIdx, requestVoicevoxBase64(text));
+      }
+    }
+  }
+}
+
+// 6. 再生ループ処理
+async function playLoop() {
+  if (!isPlaying || isSpeaking) return;
+
+  if (currentIndex >= sentences.length) {
+    log('全本文の朗読が終了しました。');
+    stopPlayback();
+    return;
+  }
+
+  isSpeaking = true;
+
+  // 読んでいる一文をハイライト & スクロール
+  highlightSentence(currentIndex);
+
+  // キャッシュ先読みの更新
+  updatePrefetch();
+
+  // キャッシュからPromiseを取得
+  let promise = audioCache.get(currentIndex);
+  if (!promise) {
+    const text = getCleanText(sentences[currentIndex]);
+    promise = requestVoicevoxBase64(text);
+    audioCache.set(currentIndex, promise);
+  }
+
+  const base64Wav = await promise;
+
+  if (base64Wav && isPlaying) {
+    try {
+      const response = await new Promise((resolve) => {
+        if (!chrome.runtime || !chrome.runtime.id) {
+          resolve({ success: false, error: 'Context invalidated' });
+          return;
+        }
+        chrome.runtime.sendMessage({
+          action: 'play_offscreen',
+          base64Wav: base64Wav,
+          gapTime: GAP_TIME
+        }, resolve);
+      });
+
+      if (!response || !response.success) {
+        log(`再生失敗: ${response ? response.error : '応答なし'}`, 'error');
+      }
+    } catch (e) {
+      log(`再生例外: ${e.message}`, 'error');
+    }
+  }
+
+  isSpeaking = false;
+
+  if (isPlaying) {
+    currentIndex++;
+    playLoop();
+  }
+}
+
+// 7. 現在再生中のハイライトとスクロール
+function highlightSentence(index) {
+  // すべてのハイライトをリセット
+  sentences.forEach(span => {
+    span.style.backgroundColor = '';
+    span.style.fontWeight = 'normal';
+  });
+
+  const currentSpan = sentences[index];
+  if (currentSpan) {
+    // 読み上げ箇所をイエローハイライト
+    currentSpan.style.backgroundColor = 'rgba(255, 235, 59, 0.45)';
+    currentSpan.style.fontWeight = 'bold';
+
+    // 画面中央へ追従スクロール
+    currentSpan.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+// 8. 再生制御処理
+function startPlayback() {
+  if (isPlaying) return;
+  isPlaying = true;
+  
+  const playBtn = document.getElementById('aozora-play-btn');
+  if (playBtn) {
+    playBtn.innerHTML = '⏸ 一時停止';
+    playBtn.style.backgroundColor = '#d32f2f';
+  }
+  
+  playLoop();
+}
+
+function stopPlayback() {
+  isPlaying = false;
+  isSpeaking = false;
+  
+  const playBtn = document.getElementById('aozora-play-btn');
+  if (playBtn) {
+    playBtn.innerHTML = '▶ 朗読開始';
+    playBtn.style.backgroundColor = '#388e3c';
+  }
+
+  // キャッシュクリア
+  audioCache.clear();
+
+  // 音声の即時停止命令
+  if (chrome.runtime && chrome.runtime.id) {
+    try {
+      chrome.runtime.sendMessage({ action: 'stop_offscreen' });
+    } catch (e) {
+      // 握りつぶし
+    }
+  }
+
+  // ハイライト消去
+  sentences.forEach(span => {
+    span.style.backgroundColor = '';
+    span.style.fontWeight = 'normal';
+  });
+}
+
+// 9. UIパネルの作成とマウント
+function createControlPanel() {
+  const panel = document.createElement('div');
+  panel.id = 'aozora-reader-panel';
+  panel.style.cssText = `
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    width: 230px;
+    background: rgba(25, 25, 25, 0.95);
+    color: #e0e0e0;
+    font-family: sans-serif;
+    font-size: 11px;
+    padding: 12px;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+    z-index: 999999;
+    border: 1px solid #444;
+    text-align: left;
+    user-select: none;
+  `;
+
+  panel.innerHTML = `
+    <div style="font-weight:bold; border-bottom:1px solid #444; padding-bottom:6px; margin-bottom:10px; font-size:12px; color:#fff; display:flex; justify-content:space-between; align-items:center;">
+      <span>📖 青空文庫 朗読</span>
+      <span id="aozora-close-btn" style="cursor:pointer; color:#aaa; font-weight:normal;">[閉じる]</span>
+    </div>
+    
+    <div id="aozora-panel-body">
+      <!-- 朗読制御ボタン -->
+      <button id="aozora-play-btn" style="width:100%; height:32px; background:#388e3c; color:#fff; border:none; border-radius:4px; font-weight:bold; font-size:11px; cursor:pointer; margin-bottom:8px; transition: background 0.2s;">▶ 朗読開始</button>
+      
+      <!-- 最初から巻き戻し -->
+      <button id="aozora-reset-btn" style="width:100%; height:26px; background:#444; color:#ccc; border:1px solid #555; border-radius:4px; font-size:10px; cursor:pointer; margin-bottom:10px; transition: background 0.2s;">↩️ 最初から読む</button>
+      
+      <!-- 再生速度設定 -->
+      <div style="margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+          <span>朗読速度:</span>
+          <div><span id="aozora-speed-val" style="color:#70ff70; font-weight:bold;">${SPEED_SCALE}</span>倍</div>
+        </div>
+        <input type="range" id="aozora-speed-range" min="0.5" max="2.0" step="0.1" value="${SPEED_SCALE}" style="width:100%; cursor:pointer; margin:0;">
+      </div>
+      
+      <!-- 話者スタイル選択 -->
+      <div>
+        <div style="margin-bottom:2px;">話者選択:</div>
+        <select id="aozora-speaker-select" style="width:100%; height:24px; background:#333; color:#fff; border:1px solid #555; border-radius:4px; padding:2px; font-size:10px; cursor:pointer;">
+          <optgroup label="ずんだもん">
+            <option value="3">ずんだもん（ノーマル）</option>
+            <option value="1">ずんだもん（あまあま）</option>
+            <option value="5">ずんだもん（セクシー）</option>
+            <option value="7">ずんだもん（ツンツン）</option>
+            <option value="22">ずんだもん（ささやき）</option>
+            <option value="38">ずんだもん（ヒソヒソ）</option>
+          </optgroup>
+          <optgroup label="四国めたん">
+            <option value="2">四国めたん（ノーマル）</option>
+            <option value="0">四国めたん（あまあま）</option>
+            <option value="4">四国めたん（セクシー）</option>
+            <option value="6">四国めたん（ツンツン）</option>
+          </optgroup>
+          <optgroup label="春日部つむぎ">
+            <option value="8">春日部つむぎ（ノーマル）</option>
+          </optgroup>
+          <optgroup label="雨晴はう">
+            <option value="10">雨晴はう（ノーマル）</option>
+          </optgroup>
+          <optgroup label="波音リツ">
+            <option value="9">波音リツ（ノーマル）</option>
+          </optgroup>
+          <optgroup label="冥鳴ひまり">
+            <option value="14">冥鳴ひまり（ノーマル）</option>
+          </optgroup>
+          <optgroup label="玄野武宏">
+            <option value="11">玄野武宏（ノーマル）</option>
+          </optgroup>
+          <optgroup label="青山龍星">
+            <option value="13">青山龍星（ノーマル）</option>
+          </optgroup>
+        </select>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(panel);
+
+  // UIイベントバインド
+  const playBtn = document.getElementById('aozora-play-btn');
+  playBtn.onclick = () => {
+    if (isPlaying) {
+      stopPlayback();
+    } else {
+      startPlayback();
+    }
+  };
+
+  const resetBtn = document.getElementById('aozora-reset-btn');
+  resetBtn.onclick = () => {
+    stopPlayback();
+    currentIndex = 0;
+    startPlayback();
+  };
+
+  const speedRange = document.getElementById('aozora-speed-range');
+  const speedVal = document.getElementById('aozora-speed-val');
+  speedRange.oninput = (e) => {
+    SPEED_SCALE = parseFloat(e.target.value);
+    speedVal.innerText = SPEED_SCALE;
+    localStorage.setItem('aozora_speed_scale', SPEED_SCALE);
+  };
+
+  const speakerSelect = document.getElementById('aozora-speaker-select');
+  speakerSelect.value = SPEAKER_ID;
+  speakerSelect.onchange = (e) => {
+    SPEAKER_ID = parseInt(e.target.value, 10);
+    localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
+  };
+
+  const closeBtn = document.getElementById('aozora-close-btn');
+  const body = document.getElementById('aozora-panel-body');
+  closeBtn.onclick = () => {
+    if (body.style.display === 'none') {
+      body.style.display = 'block';
+      closeBtn.innerText = '[閉じる]';
+      panel.style.width = '230px';
+    } else {
+      body.style.display = 'none';
+      closeBtn.innerText = '[開く]';
+      panel.style.width = '105px';
+    }
+  };
+}
+
+// 10. メイン初期化起動
+setTimeout(() => {
+  initializeSentences();
+  createControlPanel();
+}, 500); // ページのDOM生成完了を待つために500msのディレイ

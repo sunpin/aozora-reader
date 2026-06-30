@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Aozora Reader",
+  "version": "1.0",
+  "description": "青空文庫の作品をVOICEVOXで自動朗読します（ハイライト・先読み機能付き）",
+  "permissions": [
+    "activeTab",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://www.aozora.gr.jp/cards/*",
+    "http://localhost:50021/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.aozora.gr.jp/cards/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}

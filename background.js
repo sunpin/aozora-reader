@@ -1,0 +1,120 @@
+// オフスクリーンドキュメントの作成（存在しない場合）
+async function setupOffscreen() {
+  try {
+    const existingContexts = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT']
+    });
+    if (existingContexts.length > 0) return;
+  } catch (e) {
+    // getContexts 非対応時のフォールバック
+  }
+
+  try {
+    await chrome.offscreen.createDocument({
+      url: chrome.runtime.getURL('offscreen.html'),
+      reasons: ['AUDIO_PLAYBACK'],
+      justification: 'VOICEVOX audio playback bypass autoplay policy'
+    });
+  } catch (err) {
+    if (!err.message.includes('already exists')) {
+      throw err;
+    }
+  }
+}
+
+// content.js からのリクエストを待機
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // オフスクリーンでの再生命令
+  if (request.action === 'play_offscreen') {
+    handlePlayOffscreen(request.base64Wav, request.gapTime)
+      .then(() => {
+        sendResponse({ success: true });
+      })
+      .catch(err => {
+        sendResponse({ success: false, error: err.message });
+      });
+    return true; // 非同期応答を有効にする
+  }
+
+  // 音声再生の停止命令
+  if (request.action === 'stop_offscreen') {
+    handleStopOffscreen()
+      .then(() => {
+        sendResponse({ success: true });
+      })
+      .catch(err => {
+        sendResponse({ success: false, error: err.message });
+      });
+    return true;
+  }
+
+  // 音声合成単体のリクエスト
+  if (request.action === 'synthesize') {
+    synthesizeSpeech(request.text, request.speakerId, request.speedScale)
+      .then(base64Wav => {
+        sendResponse({ success: true, base64Wav: base64Wav });
+      })
+      .catch(err => {
+        sendResponse({ success: false, error: err.message });
+      });
+    return true;
+  }
+});
+
+const VOICEVOX_URL = 'http://localhost:50021';
+
+// オフスクリーンでの再生指示
+async function handlePlayOffscreen(base64Wav, gapTime) {
+  await setupOffscreen();
+  const response = await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    action: 'play',
+    base64Wav: base64Wav,
+    gapTime: gapTime
+  });
+  if (!response || !response.success) {
+    throw new Error(response ? response.error : 'Playback failed in offscreen');
+  }
+}
+
+// オフスクリーンでの停止指示
+async function handleStopOffscreen() {
+  await setupOffscreen();
+  const response = await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    action: 'stop'
+  });
+  if (!response || !response.success) {
+    throw new Error(response ? response.error : 'Stop failed in offscreen');
+  }
+}
+
+async function synthesizeSpeech(text, speakerId, speedScale) {
+  const queryUrl = `${VOICEVOX_URL}/audio_query?text=${encodeURIComponent(text)}&speaker=${speakerId}`;
+  const queryRes = await fetch(queryUrl, { method: 'POST' });
+  if (!queryRes.ok) throw new Error(`audio_query failed (${queryRes.status})`);
+  const queryJson = await queryRes.json();
+
+  queryJson.speedScale = speedScale;
+
+  const synthUrl = `${VOICEVOX_URL}/synthesis?speaker=${speakerId}`;
+  const synthRes = await fetch(synthUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(queryJson)
+  });
+  if (!synthRes.ok) throw new Error(`synthesis failed (${synthRes.status})`);
+  const arrayBuffer = await synthRes.arrayBuffer();
+
+  return bufferToBase64(arrayBuffer);
+}
+
+function bufferToBase64(buffer) {
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  const len = bytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
