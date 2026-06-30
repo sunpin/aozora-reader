@@ -591,10 +591,23 @@ function createControlPanel() {
 
   const speedRange = document.getElementById('aozora-speed-range');
   const speedVal = document.getElementById('aozora-speed-val');
+  
+  // ドラッグ中は数値のみリアルタイム更新
   speedRange.oninput = (e) => {
     SPEED_SCALE = parseFloat(e.target.value);
     speedVal.innerText = SPEED_SCALE;
+  };
+  
+  // ドラッグを離したタイミングでキャッシュクリア＆現在の文から新設定で再生し直す
+  speedRange.onchange = (e) => {
+    SPEED_SCALE = parseFloat(e.target.value);
     localStorage.setItem('aozora_speed_scale', SPEED_SCALE);
+    
+    if (isPlaying) {
+      jumpToSentence(currentIndex);
+    } else {
+      audioCache.clear();
+    }
   };
 
   const speakerSelect = document.getElementById('aozora-speaker-select');
@@ -602,6 +615,13 @@ function createControlPanel() {
   speakerSelect.onchange = (e) => {
     SPEAKER_ID = parseInt(e.target.value, 10);
     localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
+    
+    // 話者変更時にキャッシュクリア＆現在の文から新設定で再生し直す
+    if (isPlaying) {
+      jumpToSentence(currentIndex);
+    } else {
+      audioCache.clear();
+    }
   };
 
   const closeBtn = document.getElementById('aozora-close-btn');
