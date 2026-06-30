@@ -13,75 +13,86 @@ function log(msg, type = 'info') {
   console.log(`[AozoraReader][${time}][${type}] ${msg}`);
 }
 
-// 1. 段落テキストを文末で分割し <span> タグで再構築するDOM処理 (ルビ等の子要素構造を維持)
-function splitParagraphIntoSentences(p) {
-  const childNodes = Array.from(p.childNodes);
-  p.innerHTML = ''; // 内容をクリアして再構築
+// 1. ブロック構造を崩さず、末端のインライン要素のみをBR区切りで <span class="aozora_reader"> で囲う再帰処理
+function wrapInlineNodesWithSpan(parent) {
+  // すでに子要素に aozora_reader がある場合はスキップ
+  if (parent.querySelector && parent.querySelector('.aozora_reader')) return;
+
+  const childNodes = Array.from(parent.childNodes);
+  if (childNodes.length === 0) return;
+
+  // 子要素にブロック要素（p, div, blockquoteなど）が含まれるかチェック
+  const hasBlockChild = childNodes.some(node => 
+    node.nodeType === Node.ELEMENT_NODE && 
+    ['DIV', 'P', 'BLOCKQUOTE'].includes(node.tagName)
+  );
+
+  if (hasBlockChild) {
+    // ブロック要素がある場合は、その子要素に対して再帰的に処理を潜り込ませる
+    childNodes.forEach(node => {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        wrapInlineNodesWithSpan(node);
+      }
+    });
+    return;
+  }
+
+  // 子要素がインライン要素・テキストのみの場合、BRタグ区切りで span で包む
+  parent.innerHTML = ''; // 中身を一度クリア
 
   let currentSpan = document.createElement('span');
-  currentSpan.className = 'aozora-sentence';
+  currentSpan.className = 'aozora_reader';
 
   childNodes.forEach(node => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.textContent;
-      // 句点・感嘆符・改行を基準に分割する正規表現
-      const regex = /([^。！？\n]*[。！？\n]+|[^。！？\n]+)/g;
-      let match;
-      
-      while ((match = regex.exec(text)) !== null) {
-        const part = match[0];
-        const textNode = document.createTextNode(part);
-        currentSpan.appendChild(textNode);
-
-        // 文末記号で終わるなら一文として区切る
-        if (/[。！？\n]$/.test(part)) {
-          p.appendChild(currentSpan);
-          currentSpan = document.createElement('span');
-          currentSpan.className = 'aozora-sentence';
-        }
+    if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
+      // BRが出現したら、ここまでの span を確定してマウントし、BR自身もそのままマウント
+      if (currentSpan.childNodes.length > 0) {
+        parent.appendChild(currentSpan);
       }
+      parent.appendChild(node.cloneNode(true));
+      currentSpan = document.createElement('span');
+      currentSpan.className = 'aozora_reader';
     } else {
-      // rubyタグなどの要素ノードはそのままクローンして追加
+      // テキストノードや、ルビなどのインラインタグは span 内に追加
       currentSpan.appendChild(node.cloneNode(true));
-      
-      // 要素の中に文末記号が含まれる場合は区切る
-      const cleanText = node.innerText || '';
-      if (/[。！？\n]/.test(cleanText)) {
-        p.appendChild(currentSpan);
-        currentSpan = document.createElement('span');
-        currentSpan.className = 'aozora-sentence';
-      }
     }
   });
 
-  // バッファに残っている要素があれば追加
+  // 最後に残ったバッファがあればマウント
   if (currentSpan.childNodes.length > 0) {
-    p.appendChild(currentSpan);
+    parent.appendChild(currentSpan);
   }
 }
 
 // 2. 本文全体の初期化処理
 function initializeSentences() {
-  // 青空文庫 XHTML版のメインテキスト要素
-  const paragraphs = document.querySelectorAll('.main_text p');
-  if (paragraphs.length === 0) {
-    log('本文段落が見つかりませんでした。', 'error');
+  const mainText = document.querySelector('.main_text');
+  if (!mainText) {
+    log('メインテキスト領域が見つかりませんでした。', 'error');
     return;
   }
 
-  log(`本文段落数: ${paragraphs.length}件。文分割処理を開始します...`);
-  paragraphs.forEach(p => splitParagraphIntoSentences(p));
+  log('本文の再構成（BR区切りでの文分割）を開始します...');
+  
+  // main_text内のインライン構造をすべてBR区切りで再構成
+  wrapInlineNodesWithSpan(mainText);
 
-  // 分割された文のリストを収集
-  sentences = Array.from(document.querySelectorAll('.aozora-sentence'));
+  // 再構成された aozora_reader を配列として収集しインデックスを付与
+  sentences = Array.from(document.querySelectorAll('.aozora_reader'));
+  
+  // 空白だけの要素などは除外する
+  sentences = sentences.filter(span => {
+    const text = getCleanText(span);
+    return text.length > 0;
+  });
+
   sentences.forEach((span, index) => {
     span.setAttribute('data-sentence-index', index);
     span.style.transition = 'background-color 0.3s ease';
     span.style.borderRadius = '3px';
-    
-    // 文をクリックしたらその位置から朗読を開始できるようにする
     span.style.cursor = 'pointer';
     span.title = 'ここから朗読する';
+    
     span.onclick = () => {
       if (isPlaying) stopPlayback();
       currentIndex = index;
@@ -89,7 +100,7 @@ function initializeSentences() {
     };
   });
 
-  log(`文分割完了: 全${sentences.length}文にインデックスを設定しました。`);
+  log(`文分割完了: 全${sentences.length}行（選択範囲）を登録しました。`);
 }
 
 // 3. ルビや注記のクレンジング処理
@@ -218,6 +229,16 @@ async function playLoop() {
   }
 }
 
+// 要素が現在のビューポート（見えている範囲）の中にあるか判定する関数 (上下に40pxのマージンを設定)
+function isElementInViewport(el) {
+  const rect = el.getBoundingClientRect();
+  const buffer = 40;
+  return (
+    rect.top >= buffer &&
+    rect.bottom <= (window.innerHeight || document.documentElement.clientHeight) - buffer
+  );
+}
+
 // 7. 現在再生中のハイライトとスクロール
 function highlightSentence(index) {
   // すべてのハイライトをリセット
@@ -232,8 +253,10 @@ function highlightSentence(index) {
     currentSpan.style.backgroundColor = 'rgba(255, 235, 59, 0.45)';
     currentSpan.style.fontWeight = 'bold';
 
-    // 画面中央へ追従スクロール
-    currentSpan.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // 画面外に隠れている場合のみ、中央にスムーズスクロールさせる
+    if (!isElementInViewport(currentSpan)) {
+      currentSpan.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   }
 }
 
