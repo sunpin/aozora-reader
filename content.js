@@ -1,5 +1,8 @@
 // 状態管理変数
+let ENGINE = localStorage.getItem('aozora_engine') || 'voicevox';
 let SPEAKER_ID = parseInt(localStorage.getItem('aozora_speaker_id') || '3', 10);
+let COEIROINK_SPEAKER_UUID = localStorage.getItem('aozora_coeiroink_speaker_uuid') || '3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd';
+let COEIROINK_STYLE_ID = parseInt(localStorage.getItem('aozora_coeiroink_style_id') || '0', 10);
 let SPEED_SCALE = parseFloat(localStorage.getItem('aozora_speed_scale') || '1.1', 10);
 const GAP_TIME = 100; // 文の継ぎ目のラグを最小限に抑える (100ms)
 let sentences = [];
@@ -261,7 +264,7 @@ function getCleanText(span) {
     .replace(/［＃[^］]+］/g, ''); // 青空文庫特有の注記文字（［＃「…」は縦中横］など）を削除
 }
 
-// 4. VOICEVOXへの非同期リクエスト
+// 4. 音声合成サーバーへの非同期リクエスト
 function requestVoicevoxBase64(text) {
   return new Promise((resolve) => {
     if (!chrome.runtime || !chrome.runtime.id) {
@@ -273,9 +276,12 @@ function requestVoicevoxBase64(text) {
     try {
       chrome.runtime.sendMessage({
         action: 'synthesize',
+        engine: ENGINE,
         text: text,
         speakerId: SPEAKER_ID,
-        speedScale: SPEED_SCALE
+        speedScale: SPEED_SCALE,
+        coeiroinkSpeakerUuid: COEIROINK_SPEAKER_UUID,
+        coeiroinkStyleId: COEIROINK_STYLE_ID
       }, (response) => {
         if (chrome.runtime.lastError) {
           resolve(null);
@@ -519,6 +525,15 @@ function createControlPanel() {
       <!-- 最初から巻き戻し -->
       <button id="aozora-reset-btn" style="width:100%; height:26px; background:#444; color:#ccc; border:1px solid #555; border-radius:4px; font-size:10px; cursor:pointer; margin-bottom:10px; transition: background 0.2s;">↩️ 最初から読む</button>
       
+      <!-- 音声エンジン選択 -->
+      <div style="margin-bottom:10px;">
+        <div style="margin-bottom:2px;">音声エンジン:</div>
+        <select id="aozora-engine-select" style="width:100%; height:24px; background:#333; color:#fff; border:1px solid #555; border-radius:4px; padding:2px; font-size:10px; cursor:pointer;">
+          <option value="voicevox">VOICEVOX (50021)</option>
+          <option value="coeiroink">COEIROINK (50032)</option>
+        </select>
+      </div>
+
       <!-- 再生速度設定 -->
       <div style="margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
@@ -532,44 +547,90 @@ function createControlPanel() {
       <div>
         <div style="margin-bottom:2px;">話者選択:</div>
         <select id="aozora-speaker-select" style="width:100%; height:24px; background:#333; color:#fff; border:1px solid #555; border-radius:4px; padding:2px; font-size:10px; cursor:pointer;">
-          <optgroup label="ずんだもん">
-            <option value="3">ずんだもん（ノーマル）</option>
-            <option value="1">ずんだもん（あまあま）</option>
-            <option value="5">ずんだもん（セクシー）</option>
-            <option value="7">ずんだもん（ツンツン）</option>
-            <option value="22">ずんだもん（ささやき）</option>
-            <option value="38">ずんだもん（ヒソヒソ）</option>
-          </optgroup>
-          <optgroup label="四国めたん">
-            <option value="2">四国めたん（ノーマル）</option>
-            <option value="0">四国めたん（あまあま）</option>
-            <option value="4">四国めたん（セクシー）</option>
-            <option value="6">四国めたん（ツンツン）</option>
-          </optgroup>
-          <optgroup label="春日部つむぎ">
-            <option value="8">春日部つむぎ（ノーマル）</option>
-          </optgroup>
-          <optgroup label="雨晴はう">
-            <option value="10">雨晴はう（ノーマル）</option>
-          </optgroup>
-          <optgroup label="波音リツ">
-            <option value="9">波音リツ（ノーマル）</option>
-          </optgroup>
-          <optgroup label="冥鳴ひまり">
-            <option value="14">冥鳴ひまり（ノーマル）</option>
-          </optgroup>
-          <optgroup label="玄野武宏">
-            <option value="11">玄野武宏（ノーマル）</option>
-          </optgroup>
-          <optgroup label="青山龍星">
-            <option value="13">青山龍星（ノーマル）</option>
-          </optgroup>
+          <!-- 動的に切り替え -->
         </select>
       </div>
     </div>
   `;
 
   document.body.appendChild(panel);
+
+  const voicevoxOptions = `
+    <optgroup label="ずんだもん">
+      <option value="3">ずんだもん（ノーマル）</option>
+      <option value="1">ずんだもん（あまあま）</option>
+      <option value="5">ずんだもん（セクシー）</option>
+      <option value="7">ずんだもん（ツンツン）</option>
+      <option value="22">ずんだもん（ささやき）</option>
+      <option value="38">ずんだもん（ヒソヒソ）</option>
+    </optgroup>
+    <optgroup label="四国めたん">
+      <option value="2">四国めたん（ノーマル）</option>
+      <option value="0">四国めたん（あまあま）</option>
+      <option value="4">四国めたん（セクシー）</option>
+      <option value="6">四国めたん（ツンツン）</option>
+    </optgroup>
+    <optgroup label="春日部つむぎ">
+      <option value="8">春日部つむぎ（ノーマル）</option>
+    </optgroup>
+    <optgroup label="雨晴はう">
+      <option value="10">雨晴はう（ノーマル）</option>
+    </optgroup>
+    <optgroup label="波音リツ">
+      <option value="9">波音リツ（ノーマル）</option>
+    </optgroup>
+    <optgroup label="冥鳴ひまり">
+      <option value="14">冥鳴ひまり（ノーマル）</option>
+    </optgroup>
+    <optgroup label="玄野武宏">
+      <option value="11">玄野武宏（ノーマル）</option>
+    </optgroup>
+    <optgroup label="青山龍星">
+      <option value="13">青山龍星（ノーマル）</option>
+    </optgroup>
+  `;
+
+  const coeiroinkOptions = `
+    <optgroup label="つくよみちゃん">
+      <option value="3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd:0">つくよみちゃん（ノーマル）</option>
+      <option value="3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd:1">つくよみちゃん（あまあま）</option>
+      <option value="3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd:2">つくよみちゃん（セクシー）</option>
+      <option value="3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd:3">つくよみちゃん（ツンツン）</option>
+      <option value="3c37fa81-1fb7-4ad2-8b8b-172fd2f1adbd:4">つくよみちゃん（ささやき）</option>
+    </optgroup>
+    <optgroup label="シロワニさん">
+      <option value="dcfda1be-ca7e-40dc-bc0e-0d192131b7b6:0">シロワニさん（ノーマル）</option>
+      <option value="dcfda1be-ca7e-40dc-bc0e-0d192131b7b6:1">シロワニさん（喜び）</option>
+      <option value="dcfda1be-ca7e-40dc-bc0e-0d192131b7b6:5">シロワニさん（ささやき）</option>
+    </optgroup>
+  `;
+
+  const engineSelect = document.getElementById('aozora-engine-select');
+  const speakerSelect = document.getElementById('aozora-speaker-select');
+
+  const updateSpeakerSelect = () => {
+    if (ENGINE === 'coeiroink') {
+      speakerSelect.innerHTML = coeiroinkOptions;
+      speakerSelect.value = `${COEIROINK_SPEAKER_UUID}:${COEIROINK_STYLE_ID}`;
+      if (!speakerSelect.value) {
+        speakerSelect.selectedIndex = 0;
+        const [uuid, style] = speakerSelect.value.split(':');
+        COEIROINK_SPEAKER_UUID = uuid;
+        COEIROINK_STYLE_ID = parseInt(style, 10);
+      }
+    } else {
+      speakerSelect.innerHTML = voicevoxOptions;
+      speakerSelect.value = SPEAKER_ID;
+      if (!speakerSelect.value) {
+        speakerSelect.selectedIndex = 0;
+        SPEAKER_ID = parseInt(speakerSelect.value, 10);
+      }
+    }
+  };
+
+  // UI初期化
+  engineSelect.value = ENGINE;
+  updateSpeakerSelect();
 
   // UIイベントバインド
   const playBtn = document.getElementById('aozora-play-btn');
@@ -587,6 +648,18 @@ function createControlPanel() {
     currentIndex = 0;
     localStorage.removeItem('aozora_bookmark_' + location.pathname); // しおりを初期化
     startPlayback();
+  };
+
+  engineSelect.onchange = (e) => {
+    ENGINE = e.target.value;
+    localStorage.setItem('aozora_engine', ENGINE);
+    updateSpeakerSelect();
+    
+    if (isPlaying) {
+      jumpToSentence(currentIndex);
+    } else {
+      audioCache.clear();
+    }
   };
 
   const speedRange = document.getElementById('aozora-speed-range');
@@ -610,13 +683,18 @@ function createControlPanel() {
     }
   };
 
-  const speakerSelect = document.getElementById('aozora-speaker-select');
-  speakerSelect.value = SPEAKER_ID;
   speakerSelect.onchange = (e) => {
-    SPEAKER_ID = parseInt(e.target.value, 10);
-    localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
+    if (ENGINE === 'coeiroink') {
+      const [uuid, style] = e.target.value.split(':');
+      COEIROINK_SPEAKER_UUID = uuid;
+      COEIROINK_STYLE_ID = parseInt(style, 10);
+      localStorage.setItem('aozora_coeiroink_speaker_uuid', COEIROINK_SPEAKER_UUID);
+      localStorage.setItem('aozora_coeiroink_style_id', COEIROINK_STYLE_ID);
+    } else {
+      SPEAKER_ID = parseInt(e.target.value, 10);
+      localStorage.setItem('aozora_speaker_id', SPEAKER_ID);
+    }
     
-    // 話者変更時にキャッシュクリア＆現在の文から新設定で再生し直す
     if (isPlaying) {
       jumpToSentence(currentIndex);
     } else {

@@ -50,7 +50,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   // 音声合成単体のリクエスト
   if (request.action === 'synthesize') {
-    synthesizeSpeech(request.text, request.speakerId, request.speedScale)
+    synthesizeSpeech(request)
       .then(base64Wav => {
         sendResponse({ success: true, base64Wav: base64Wav });
       })
@@ -89,24 +89,58 @@ async function handleStopOffscreen() {
   }
 }
 
-async function synthesizeSpeech(text, speakerId, speedScale) {
-  const queryUrl = `${VOICEVOX_URL}/audio_query?text=${encodeURIComponent(text)}&speaker=${speakerId}`;
-  const queryRes = await fetch(queryUrl, { method: 'POST' });
-  if (!queryRes.ok) throw new Error(`audio_query failed (${queryRes.status})`);
-  const queryJson = await queryRes.json();
+async function synthesizeSpeech(request) {
+  const { engine, text, speakerId, speedScale, coeiroinkSpeakerUuid, coeiroinkStyleId } = request;
 
-  queryJson.speedScale = speedScale;
+  if (engine === 'coeiroink') {
+    const COEIROINK_URL = 'http://localhost:50032';
 
-  const synthUrl = `${VOICEVOX_URL}/synthesis?speaker=${speakerId}`;
-  const synthRes = await fetch(synthUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(queryJson)
-  });
-  if (!synthRes.ok) throw new Error(`synthesis failed (${synthRes.status})`);
-  const arrayBuffer = await synthRes.arrayBuffer();
+    // 1. predict_audio_query の取得 (POST)
+    const queryUrl = `${COEIROINK_URL}/v1/predict_audio_query`;
+    const queryRes = await fetch(queryUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: text,
+        speakerUuid: coeiroinkSpeakerUuid,
+        styleId: coeiroinkStyleId,
+        speedScale: speedScale
+      })
+    });
+    if (!queryRes.ok) throw new Error(`COEIROINK predict_audio_query failed (${queryRes.status})`);
+    const queryJson = await queryRes.json();
 
-  return bufferToBase64(arrayBuffer);
+    // 2. synthesis の実行 (POST)
+    const synthUrl = `${COEIROINK_URL}/v1/synthesis?speakerUuid=${coeiroinkSpeakerUuid}&styleId=${coeiroinkStyleId}`;
+    const synthRes = await fetch(synthUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(queryJson)
+    });
+    if (!synthRes.ok) throw new Error(`COEIROINK synthesis failed (${synthRes.status})`);
+    const arrayBuffer = await synthRes.arrayBuffer();
+
+    return bufferToBase64(arrayBuffer);
+  } else {
+    // VOICEVOX の処理
+    const queryUrl = `${VOICEVOX_URL}/audio_query?text=${encodeURIComponent(text)}&speaker=${speakerId}`;
+    const queryRes = await fetch(queryUrl, { method: 'POST' });
+    if (!queryRes.ok) throw new Error(`audio_query failed (${queryRes.status})`);
+    const queryJson = await queryRes.json();
+
+    queryJson.speedScale = speedScale;
+
+    const synthUrl = `${VOICEVOX_URL}/synthesis?speaker=${speakerId}`;
+    const synthRes = await fetch(synthUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(queryJson)
+    });
+    if (!synthRes.ok) throw new Error(`synthesis failed (${synthRes.status})`);
+    const arrayBuffer = await synthRes.arrayBuffer();
+
+    return bufferToBase64(arrayBuffer);
+  }
 }
 
 function bufferToBase64(buffer) {
