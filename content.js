@@ -354,8 +354,15 @@ async function playLoop() {
 
   const base64Wav = await promise;
 
+  // 音声の取得に失敗した場合は、ループの突き抜け防止のため再生を安全に停止する
+  if (!base64Wav) {
+    log('音声の取得に失敗しました。エンジンが起動しているか確認してください。', 'error');
+    stopPlayback();
+    return;
+  }
+
   // 音声合成取得中にジャンプされた場合は再生をスキップ
-  if (base64Wav && isPlaying && !isJumping) {
+  if (isPlaying && !isJumping) {
     try {
       const response = await new Promise((resolve) => {
         if (!chrome.runtime || !chrome.runtime.id) {
