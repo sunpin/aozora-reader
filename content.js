@@ -13,6 +13,64 @@ let isPlaying = false;
 let isSpeaking = false;
 let isJumping = false;
 const audioCache = new Map(); // index -> Promise<base64>
+let currentSite = null; // 検出したサイト設定
+let initializedUrl = null; // 初期化済みURL（SPA遷移検知用）
+
+// 対応サイトごとの本文・タイトル・著者セレクタ
+const SITE_CONFIGS = {
+  aozora: {
+    id: 'aozora',
+    name: '青空文庫',
+    hostPattern: /(^|\.)aozora\.gr\.jp$/i,
+    mainTextSelectors: ['.main_text'],
+    titleSelectors: ['h1.title'],
+    authorSelectors: ['h2.author']
+  },
+  kakuyomu: {
+    id: 'kakuyomu',
+    name: 'カクヨム',
+    hostPattern: /(^|\.)kakuyomu\.jp$/i,
+    // エピソード本文のみ（作品トップは対象外）
+    pathPattern: /\/works\/[^/]+\/episodes\//,
+    mainTextSelectors: ['.widget-episodeBody', '.js-episode-body'],
+    titleSelectors: ['.widget-episodeTitle', '#contentMain-header-workTitle'],
+    authorSelectors: ['#contentMain-header-author a', '#contentMain-header-author']
+  },
+  narou: {
+    id: 'narou',
+    name: '小説家になろう',
+    hostPattern: /(^|\.)syosetu\.com$/i,
+    // 新UI: .p-novel__body / 旧UI: #novel_honbun
+    mainTextSelectors: ['.p-novel__body', '#novel_honbun', '#novel_color'],
+    titleSelectors: ['h1.p-novel__title', '.novel_subtitle', '.p-novel__title'],
+    authorSelectors: ['.p-novel__author a', '.novel_writername a', '.p-novel__author', '.novel_writername']
+  }
+};
+
+function detectSite() {
+  const host = location.hostname;
+  const path = location.pathname;
+  for (const key of Object.keys(SITE_CONFIGS)) {
+    const cfg = SITE_CONFIGS[key];
+    if (!cfg.hostPattern.test(host)) continue;
+    if (cfg.pathPattern && !cfg.pathPattern.test(path)) continue;
+    return cfg;
+  }
+  return null;
+}
+
+function queryFirst(selectors, root = document) {
+  for (const sel of selectors) {
+    const el = root.querySelector(sel);
+    if (el) return el;
+  }
+  return null;
+}
+
+function getBookmarkKey() {
+  // ホスト込みでサイト横断の衝突を避ける
+  return 'aozora_bookmark_' + location.hostname + location.pathname;
+}
 
 // 動的CSSスタイルの挿入 (スパンによる行間・改行崩れを完全に防止する)
 (function injectStyles() {
@@ -183,56 +241,79 @@ function unwrapAozoraSpans() {
   });
 }
 
+// タイトル/著者要素を1文としてラップする
+function wrapMetaElement(el) {
+  if (!el || el.querySelector('.aozora_reader')) return;
+  // すでに自身が aozora_reader の場合はスキップ
+  if (el.classList && el.classList.contains('aozora_reader')) return;
+  // 中身が実質空ならスキップ
+  if (!(el.innerText || '').trim()) return;
+  const wrapper = document.createElement('span');
+  wrapper.className = 'aozora_reader';
+  while (el.firstChild) {
+    wrapper.appendChild(el.firstChild);
+  }
+  el.appendChild(wrapper);
+}
+
+// 複数セレクタから重複なく要素を集めてラップ
+function wrapMetaBySelectors(selectors) {
+  const seen = new Set();
+  for (const sel of selectors) {
+    document.querySelectorAll(sel).forEach(el => {
+      if (seen.has(el)) return;
+      // すでに別セレクタで祖先/子孫がラップ対象なら、内側だけ処理されるのでここではそのまま
+      seen.add(el);
+      wrapMetaElement(el);
+    });
+  }
+}
+
 // 2. 本文全体の初期化処理
 function initializeSentences() {
-  const mainText = document.querySelector('.main_text');
+  if (!currentSite) {
+    log('対応サイトではありません。', 'error');
+    return false;
+  }
+
+  const mainText = queryFirst(currentSite.mainTextSelectors);
   if (!mainText) {
-    log('メインテキスト領域が見つかりませんでした。', 'error');
-    return;
+    log(`[${currentSite.name}] メインテキスト領域が見つかりませんでした。`, 'error');
+    return false;
   }
 
   // 以前の実行によるスパンがあれば一旦すべて解除してクリーンな元の状態に戻す
   unwrapAozoraSpans();
 
   // タイトルと著者名が存在すれば、それらも朗読対象としてスパンでラッピングする
-  const titleEl = document.querySelector('h1.title');
-  if (titleEl && !titleEl.querySelector('.aozora_reader')) {
-    const wrapper = document.createElement('span');
-    wrapper.className = 'aozora_reader';
-    while (titleEl.firstChild) {
-      wrapper.appendChild(titleEl.firstChild);
-    }
-    titleEl.appendChild(wrapper);
-  }
+  wrapMetaBySelectors(currentSite.titleSelectors);
+  wrapMetaBySelectors(currentSite.authorSelectors);
 
-  const authorEl = document.querySelector('h2.author');
-  if (authorEl && !authorEl.querySelector('.aozora_reader')) {
-    const wrapper = document.createElement('span');
-    wrapper.className = 'aozora_reader';
-    while (authorEl.firstChild) {
-      wrapper.appendChild(authorEl.firstChild);
-    }
-    authorEl.appendChild(wrapper);
-  }
+  log(`[${currentSite.name}] 本文の再構成（句点・BR区切り）を開始します...`);
 
-  log('本文の再構成（コンテナ直下BR区切り）を開始します...');
-  
-  // main_text内のインライン構造を直下BR基準で再構成
+  // 本文コンテナ内を句点・BR基準で再構成
+  // なろうの前書き/本文/後書きやカクヨムの <p> 段落も、ブロック再帰でまとめて処理される
   wrapDirectChildrenWithSpan(mainText);
 
   // 再構成された aozora_reader を配列として収集しインデックスを付与
+  // タイトル/著者も本文外にあるため document 全体から収集
   sentences = Array.from(document.querySelectorAll('.aozora_reader'));
-  
+
   // 空白だけの要素などは除外する
   sentences = sentences.filter(span => {
     const text = getCleanText(span);
     return text.length > 0;
   });
 
+  if (sentences.length === 0) {
+    log(`[${currentSite.name}] 読み上げ可能な文が見つかりませんでした。`, 'error');
+    return false;
+  }
+
   sentences.forEach((span, index) => {
     span.setAttribute('data-sentence-index', index);
     span.title = 'ここから朗読する';
-    
+
     span.onclick = (e) => {
       e.stopPropagation();
       jumpToSentence(index);
@@ -240,13 +321,14 @@ function initializeSentences() {
   });
 
   // しおり（前回読んだ位置）の復元
-  const savedIndex = localStorage.getItem('aozora_bookmark_' + location.pathname);
+  currentIndex = 0;
+  const savedIndex = localStorage.getItem(getBookmarkKey());
   if (savedIndex !== null) {
     const parsedIndex = parseInt(savedIndex, 10);
     if (parsedIndex >= 0 && parsedIndex < sentences.length) {
       currentIndex = parsedIndex;
       log(`しおりから再生位置を復元しました: インデックス ${currentIndex}`);
-      
+
       // 復元箇所にブックマーク用クラスを付与し、自動スクロール
       setTimeout(() => {
         const targetSpan = sentences[currentIndex];
@@ -261,6 +343,7 @@ function initializeSentences() {
   }
 
   log(`文分割完了: 全${sentences.length}行（選択範囲）を登録しました。`);
+  return true;
 }
 
 // 3. ルビや注記のクレンジング処理 (漢字の代わりにふりがな rt を優先して読み上げる)
@@ -446,7 +529,7 @@ function highlightSentence(index) {
     currentSpan.classList.add('aozora-highlight');
 
     // しおり位置の永続化
-    localStorage.setItem('aozora_bookmark_' + location.pathname, index);
+    localStorage.setItem(getBookmarkKey(), index);
 
     // 画面外に隠れている場合のみ、中央にスムーズスクロールさせる
     if (!isElementInViewport(currentSpan)) {
@@ -547,7 +630,7 @@ function createControlPanel() {
 
   panel.innerHTML = `
     <div style="font-weight:bold; border-bottom:1px solid #444; padding-bottom:6px; margin-bottom:10px; font-size:12px; color:#fff; display:flex; justify-content:space-between; align-items:center;">
-      <span>📖 青空文庫 朗読</span>
+      <span id="aozora-panel-title">📖 ${(currentSite && currentSite.name) || '小説'} 朗読</span>
       <span id="aozora-close-btn" style="cursor:pointer; color:#aaa; font-weight:normal;">[閉じる]</span>
     </div>
     
@@ -749,7 +832,7 @@ function createControlPanel() {
   resetBtn.onclick = () => {
     stopPlayback();
     currentIndex = 0;
-    localStorage.removeItem('aozora_bookmark_' + location.pathname); // しおりを初期化
+    localStorage.removeItem(getBookmarkKey()); // しおりを初期化
     startPlayback();
   };
 
@@ -845,12 +928,127 @@ function createControlPanel() {
   };
 }
 
-// 10. メイン初期化起動
-setTimeout(() => {
-  // 本文要素（.main_text）が存在しないページ（図書カードページや作家リスト等）では起動しない
-  if (!document.querySelector('.main_text')) {
+// 10. メイン初期化起動（サイト検出 + DOM待機 + SPA遷移対応）
+function findMainTextElement(site = currentSite) {
+  if (!site) return null;
+  return queryFirst(site.mainTextSelectors);
+}
+
+function ensureControlPanel() {
+  if (!document.getElementById('aozora-reader-panel')) {
+    createControlPanel();
     return;
   }
-  initializeSentences();
-  createControlPanel();
-}, 500); // ページのDOM生成完了を待つために500msのディレイ
+  // サイト名が変わる可能性があるためタイトル表示を更新
+  const titleSpan = document.getElementById('aozora-panel-title');
+  if (titleSpan && currentSite) {
+    titleSpan.textContent = `📖 ${currentSite.name} 朗読`;
+  }
+}
+
+function bootReader() {
+  currentSite = detectSite();
+  if (!currentSite) {
+    return false;
+  }
+
+  if (!findMainTextElement(currentSite)) {
+    return false;
+  }
+
+  // 同一URLで既に初期化済みならスキップ
+  if (initializedUrl === location.href && sentences.length > 0 && document.querySelector('.aozora_reader')) {
+    ensureControlPanel();
+    return true;
+  }
+
+  // SPA遷移・再初期化時は再生を止める
+  if (isPlaying) {
+    stopPlayback();
+  }
+  audioCache.clear();
+  currentIndex = 0;
+
+  const ok = initializeSentences();
+  if (!ok) {
+    return false;
+  }
+
+  ensureControlPanel();
+  initializedUrl = location.href;
+  log(`[${currentSite.name}] 朗読UIを起動しました。`);
+  return true;
+}
+
+function waitAndBoot(maxAttempts = 40, intervalMs = 500) {
+  let attempts = 0;
+  const tryBoot = () => {
+    attempts++;
+    if (bootReader()) return;
+    if (attempts < maxAttempts) {
+      setTimeout(tryBoot, intervalMs);
+    } else {
+      // 最終的に本文がなければ静かに終了（目次ページ等）
+      const site = detectSite();
+      if (site) {
+        log(`[${site.name}] 本文が見つからないため起動を見送りました（目次や作品ページの可能性）。`);
+      }
+    }
+  };
+  tryBoot();
+}
+
+// 初回起動
+waitAndBoot();
+
+// カクヨム等のSPA遷移・なろうの動的描画に追従
+(function watchSpaNavigation() {
+  let lastHref = location.href;
+  let bootScheduled = false;
+
+  const scheduleBoot = () => {
+    if (bootScheduled) return;
+    bootScheduled = true;
+    setTimeout(() => {
+      bootScheduled = false;
+      waitAndBoot(30, 400);
+    }, 200);
+  };
+
+  const onMaybeNavigated = () => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      initializedUrl = null;
+      sentences = [];
+      scheduleBoot();
+      return;
+    }
+
+    // 同一URLでも本文が後から差し替わるケースを拾う
+    const site = detectSite();
+    if (site && !document.querySelector('.aozora_reader') && findMainTextElement(site)) {
+      bootReader();
+    }
+  };
+
+  // History API フック
+  const wrapHistory = (type) => {
+    const orig = history[type];
+    if (typeof orig !== 'function') return;
+    history[type] = function (...args) {
+      const ret = orig.apply(this, args);
+      onMaybeNavigated();
+      return ret;
+    };
+  };
+  try {
+    wrapHistory('pushState');
+    wrapHistory('replaceState');
+  } catch (e) {
+    // クロスオリジン等では無視
+  }
+  window.addEventListener('popstate', onMaybeNavigated);
+
+  // フォールバック: 定期的に URL / 本文の変化を監視
+  setInterval(onMaybeNavigated, 1500);
+})();

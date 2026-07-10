@@ -1,14 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Aozora Reader",
-  "version": "1.0",
-  "description": "青空文庫の作品をVOICEVOXで自動朗読します（ハイライト・先読み機能付き）",
+  "version": "1.1",
+  "description": "青空文庫・カクヨム・小説家になろうの作品をVOICEVOX/COEIROINKで自動朗読します（ハイライト・先読み機能付き）",
   "permissions": [
     "activeTab",
     "offscreen"
   ],
   "host_permissions": [
     "https://www.aozora.gr.jp/cards/*",
+    "https://kakuyomu.jp/*",
+    "https://ncode.syosetu.com/*",
+    "https://novel18.syosetu.com/*",
     "http://localhost:50021/*",
     "http://127.0.0.1:50021/*",
     "http://localhost:50032/*",
@@ -20,7 +23,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.aozora.gr.jp/cards/*"],
+      "matches": [
+        "https://www.aozora.gr.jp/cards/*",
+        "https://kakuyomu.jp/works/*/episodes/*",
+        "https://ncode.syosetu.com/*",
+        "https://novel18.syosetu.com/*"
+      ],
       "js": ["content.js"],
       "run_at": "document_end"
     }
